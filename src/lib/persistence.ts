@@ -1,0 +1,20 @@
+import { get, set } from "idb-keyval";
+import type { ReviewSession } from "../types";
+
+const STORAGE_KEY = "grammar-review-session-v1";
+
+export interface PersistedState {
+  session: ReviewSession | null;
+  currentChangeIndex: number;
+  showWhitespaceChanges: boolean;
+  smartQuotesOutput?: boolean;
+}
+
+export async function loadPersistedState(): Promise<PersistedState | null> {
+  const value = await get<PersistedState>(STORAGE_KEY);
+  return value ?? null;
+}
+
+export async function savePersistedState(state: PersistedState): Promise<void> {
+  await set(STORAGE_KEY, state);
+}
