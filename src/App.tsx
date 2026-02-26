@@ -56,6 +56,27 @@ function estimateVisibleLineCount(textarea: HTMLTextAreaElement): number {
   return Math.max(1, Math.floor(contentHeight / lineHeight));
 }
 
+function countDecisions(changes: Change[], decisions: Record<string, Decision>): {
+  accepted: number;
+  rejected: number;
+  undecided: number;
+} {
+  let accepted = 0;
+  let rejected = 0;
+  let undecided = 0;
+  changes.forEach((change) => {
+    const decision = decisions[change.changeId];
+    if (decision === "accepted") {
+      accepted += 1;
+    } else if (decision === "rejected") {
+      rejected += 1;
+    } else {
+      undecided += 1;
+    }
+  });
+  return { accepted, rejected, undecided };
+}
+
 function App() {
   const [sourceInput, setSourceInput] = useState("");
   const [fixedInput, setFixedInput] = useState("");
@@ -184,6 +205,13 @@ function App() {
     }
     return session.changes.filter((change) => change.pairId === activePair.pairId);
   }, [session, activePair]);
+
+  const visibleDecisionCounts = useMemo(() => {
+    if (!session) {
+      return { accepted: 0, rejected: 0, undecided: 0 };
+    }
+    return countDecisions(visibleChanges, session.decisions);
+  }, [session, visibleChanges]);
 
   useEffect(() => {
     if (!session || !activePair || !mergedOutput || !outputRef.current) {
@@ -431,8 +459,8 @@ function App() {
             <h2>Merged Output</h2>
             {mergedOutput && (
               <p className="counts">
-                Accepted: {mergedOutput.acceptedCount} | Rejected: {mergedOutput.rejectedCount} | Undecided:{" "}
-                {mergedOutput.undecidedCount}
+                Accepted: {visibleDecisionCounts.accepted} | Rejected: {visibleDecisionCounts.rejected} | Undecided:{" "}
+                {visibleDecisionCounts.undecided}
               </p>
             )}
             <div className="output-actions">
