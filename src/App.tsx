@@ -500,10 +500,6 @@ function App() {
                 </button>
                 <span className="identical-count">Identical matches: {identicalCountLabel}</span>
               </div>
-              <div className="review-control-row">
-                <button className="btn-accept" onClick={() => setAllUndecidedTo("accepted")}>Accept all remaining</button>
-                <button className="btn-reject" onClick={() => setAllUndecidedTo("rejected")}>Reject all remaining</button>
-              </div>
             </div>
 
             {activePair && (
@@ -574,6 +570,15 @@ function App() {
                 />
                 Smart curly quotes in output
               </label>
+            </div>
+            <div className="bulk-actions">
+              <span className="bulk-actions-label">Bulk actions</span>
+              <button className="btn-accept" onClick={() => setAllUndecidedTo("accepted")} disabled={visibleDecisionCounts.undecided === 0}>
+                Accept all remaining
+              </button>
+              <button className="btn-reject" onClick={() => setAllUndecidedTo("rejected")} disabled={visibleDecisionCounts.undecided === 0}>
+                Reject all remaining
+              </button>
             </div>
             <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={importSession} />
             <textarea ref={outputRef} className="output-area" readOnly value={mergedOutput?.text ?? ""} />

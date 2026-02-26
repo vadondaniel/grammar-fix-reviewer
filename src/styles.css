@@ -201,6 +201,24 @@ button:disabled {
   padding-left: 0.3rem;
 }
 
+.bulk-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.6rem;
+  padding: 0.4rem 0.45rem;
+  border: 1px solid var(--diff-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel-bg) 95%, transparent);
+}
+
+.bulk-actions-label {
+  color: var(--text-soft);
+  font-size: 0.85rem;
+  margin-right: 0.15rem;
+}
+
 .output-actions {
   display: flex;
   gap: 0.45rem;
