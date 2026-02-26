@@ -24,6 +24,23 @@ describe("text utilities", () => {
     ]);
   });
 
+  it("does not collapse long info-box divs into one paragraph", () => {
+    const text =
+      "<div class=\"info-box\">\n" +
+      "  <h3>Title</h3>\n\n" +
+      "  <p>First.</p>\n\n" +
+      "  <p>Second.</p>\n" +
+      "</div>\n\n" +
+      "<p>After</p>";
+
+    expect(splitParagraphs(text)).toEqual([
+      "<div class=\"info-box\">\n  <h3>Title</h3>",
+      "<p>First.</p>",
+      "<p>Second.</p>\n</div>",
+      "<p>After</p>",
+    ]);
+  });
+
   it("tokenizes words and punctuation separately", () => {
     const tokenized = tokenizeWithOffsets("Hello, world!");
     expect(tokenized.tokens).toEqual(["Hello", ",", " ", "world", "!"]);

@@ -17,6 +17,18 @@ const VOID_HTML_ELEMENTS = new Set([
   "wbr",
 ]);
 
+const NON_SPLIT_CONTEXT_TAGS = new Set([
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "th",
+  "td",
+  "colgroup",
+  "caption",
+]);
+
 function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n?/g, "\n");
 }
@@ -32,7 +44,7 @@ export function splitParagraphs(text: string): string[] {
   const lines = normalized.split("\n");
   const paragraphs: string[] = [];
   let current: string[] = [];
-  let htmlDepth = 0;
+  let nonSplitDepth = 0;
 
   const flushCurrent = () => {
     const joined = current.join("\n").trim();
@@ -42,7 +54,7 @@ export function splitParagraphs(text: string): string[] {
     current = [];
   };
 
-  const updateHtmlDepth = (line: string) => {
+  const updateNonSplitDepth = (line: string) => {
     const tagRegex = /<\/?([A-Za-z][A-Za-z0-9:-]*)(?:\s[^<>]*?)?>/g;
     let match: RegExpExecArray | null = tagRegex.exec(line);
     while (match) {
@@ -50,12 +62,8 @@ export function splitParagraphs(text: string): string[] {
       const tagName = match[1].toLowerCase();
       const isClosing = fullTag.startsWith("</");
       const isSelfClosing = fullTag.endsWith("/>") || VOID_HTML_ELEMENTS.has(tagName);
-      if (!isSelfClosing) {
-        if (isClosing) {
-          htmlDepth = Math.max(0, htmlDepth - 1);
-        } else {
-          htmlDepth += 1;
-        }
+      if (!isSelfClosing && NON_SPLIT_CONTEXT_TAGS.has(tagName)) {
+        nonSplitDepth = isClosing ? Math.max(0, nonSplitDepth - 1) : nonSplitDepth + 1;
       }
       match = tagRegex.exec(line);
     }
@@ -63,13 +71,13 @@ export function splitParagraphs(text: string): string[] {
 
   lines.forEach((line) => {
     const isBlankLine = line.trim().length === 0;
-    if (isBlankLine && htmlDepth === 0) {
+    if (isBlankLine && nonSplitDepth === 0) {
       flushCurrent();
       return;
     }
 
     current.push(line);
-    updateHtmlDepth(line);
+    updateNonSplitDepth(line);
   });
 
   flushCurrent();
