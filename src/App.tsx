@@ -77,11 +77,36 @@ function countDecisions(changes: Change[], decisions: Record<string, Decision>):
   return { accepted, rejected, undecided };
 }
 
+function changeIdentityKey(change: Change): string {
+  return `${change.type}\u0000${change.sourceText}\u0000${change.fixedText}`;
+}
+
+function findNextUndecidedIndex(changes: Change[], decisions: Record<string, Decision>, fromIndex: number): number {
+  if (changes.length === 0) {
+    return 0;
+  }
+
+  for (let i = Math.max(0, fromIndex + 1); i < changes.length; i += 1) {
+    if (decisions[changes[i].changeId] === "undecided") {
+      return i;
+    }
+  }
+
+  for (let i = 0; i < changes.length; i += 1) {
+    if (decisions[changes[i].changeId] === "undecided") {
+      return i;
+    }
+  }
+
+  return Math.max(0, Math.min(fromIndex, changes.length - 1));
+}
+
 function App() {
   const [sourceInput, setSourceInput] = useState("");
   const [fixedInput, setFixedInput] = useState("");
   const [inputError, setInputError] = useState("");
   const [smartQuotesOutput, setSmartQuotesOutput] = useState(true);
+  const [skipDecidedOnAdvance, setSkipDecidedOnAdvance] = useState(true);
   const [hydrated, setHydrated] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const changeListRef = useRef<HTMLUListElement>(null);
@@ -92,6 +117,7 @@ function App() {
   const showWhitespaceChanges = useReviewStore((state) => state.showWhitespaceChanges);
   const setSession = useReviewStore((state) => state.setSession);
   const setDecision = useReviewStore((state) => state.setDecision);
+  const setDecisions = useReviewStore((state) => state.setDecisions);
   const setCurrentChangeIndex = useReviewStore((state) => state.setCurrentChangeIndex);
   const setShowWhitespaceChanges = useReviewStore((state) => state.setShowWhitespaceChanges);
   const setAllUndecidedTo = useReviewStore((state) => state.setAllUndecidedTo);
@@ -103,6 +129,9 @@ function App() {
           setSession(persisted.session);
           setCurrentChangeIndex(persisted.currentChangeIndex);
           setShowWhitespaceChanges(persisted.showWhitespaceChanges);
+          if (typeof persisted.skipDecidedOnAdvance === "boolean") {
+            setSkipDecidedOnAdvance(persisted.skipDecidedOnAdvance);
+          }
           if (persisted.session) {
             setSourceInput(persisted.session.sourceText);
             setFixedInput(persisted.session.fixedText);
@@ -126,8 +155,9 @@ function App() {
       currentChangeIndex,
       showWhitespaceChanges,
       smartQuotesOutput,
+      skipDecidedOnAdvance,
     }).catch(() => undefined);
-  }, [session, currentChangeIndex, showWhitespaceChanges, smartQuotesOutput, hydrated]);
+  }, [session, currentChangeIndex, showWhitespaceChanges, smartQuotesOutput, skipDecidedOnAdvance, hydrated]);
 
   const visibleChanges = useMemo(() => {
     if (!session) {
@@ -213,6 +243,16 @@ function App() {
     return countDecisions(visibleChanges, session.decisions);
   }, [session, visibleChanges]);
 
+  const identicalChangeIds = useMemo(() => {
+    if (!activeChange || !session) {
+      return [];
+    }
+    const targetKey = changeIdentityKey(activeChange);
+    return session.changes.filter((change) => changeIdentityKey(change) === targetKey).map((change) => change.changeId);
+  }, [activeChange, session]);
+
+  const identicalCountLabel = identicalChangeIds.length;
+
   useEffect(() => {
     if (!session || !activePair || !mergedOutput || !outputRef.current) {
       return;
@@ -255,12 +295,41 @@ function App() {
   };
 
   const handleDecision = (decision: Decision) => {
-    if (!activeChange || decision === "undecided") {
+    if (!activeChange || !session || decision === "undecided") {
       return;
     }
     setDecision(activeChange.changeId, decision);
     if (visibleChanges.length > 0) {
-      setCurrentChangeIndex(Math.min(currentChangeIndex + 1, visibleChanges.length - 1));
+      const projectedDecisions = {
+        ...session.decisions,
+        [activeChange.changeId]: decision,
+      };
+      const nextIndex = skipDecidedOnAdvance
+        ? findNextUndecidedIndex(visibleChanges, projectedDecisions, currentChangeIndex)
+        : Math.min(currentChangeIndex + 1, visibleChanges.length - 1);
+      setCurrentChangeIndex(nextIndex);
+    }
+  };
+
+  const applyDecisionToIdentical = (decision: Exclude<Decision, "undecided">) => {
+    if (!activeChange || !session) {
+      return;
+    }
+    if (identicalChangeIds.length === 0) {
+      return;
+    }
+
+    setDecisions(identicalChangeIds, decision);
+
+    if (visibleChanges.length > 0) {
+      const projectedDecisions = { ...session.decisions };
+      identicalChangeIds.forEach((changeId) => {
+        projectedDecisions[changeId] = decision;
+      });
+      const nextIndex = skipDecidedOnAdvance
+        ? findNextUndecidedIndex(visibleChanges, projectedDecisions, currentChangeIndex)
+        : Math.min(currentChangeIndex + 1, visibleChanges.length - 1);
+      setCurrentChangeIndex(nextIndex);
     }
   };
 
@@ -293,7 +362,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeChange, currentChangeIndex, visibleChanges.length]);
+  }, [activeChange, currentChangeIndex, visibleChanges.length, session, skipDecidedOnAdvance]);
 
   const copyMergedText = async () => {
     if (!mergedOutput) {
@@ -377,6 +446,7 @@ function App() {
 
       <div className="toolbar">
         <button onClick={handleGenerateDiff}>Generate Diff</button>
+        {session && <button onClick={resetSession}>Start new review</button>}
         <label className="checkbox-row">
           <input
             type="checkbox"
@@ -398,14 +468,42 @@ function App() {
               </span>
             </div>
             <div className="review-controls">
-              <button onClick={() => jump(-1)}>Prev (K)</button>
-              <button onClick={() => jump(1)}>Next (J)</button>
-              <button onClick={() => handleDecision("accepted")}>Accept (A)</button>
-              <button onClick={() => handleDecision("rejected")}>Reject (R)</button>
-              <button onClick={() => activeChange && setDecision(activeChange.changeId, "undecided")}>Undo</button>
-              <button onClick={() => setAllUndecidedTo("accepted")}>Accept all remaining</button>
-              <button onClick={() => setAllUndecidedTo("rejected")}>Reject all remaining</button>
-              <button onClick={resetSession}>Start new review</button>
+              <div className="review-control-row">
+                <button onClick={() => jump(-1)}>Prev (K)</button>
+                <button onClick={() => jump(1)}>Next (J)</button>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={skipDecidedOnAdvance}
+                    onChange={(event) => setSkipDecidedOnAdvance(event.target.checked)}
+                  />
+                  Skip decided on auto-advance
+                </label>
+              </div>
+              <div className="review-control-row">
+                <button className="btn-accept" onClick={() => handleDecision("accepted")} disabled={!activeChange}>
+                  Accept (A)
+                </button>
+                <button className="btn-reject" onClick={() => handleDecision("rejected")} disabled={!activeChange}>
+                  Reject (R)
+                </button>
+                <button onClick={() => activeChange && setDecision(activeChange.changeId, "undecided")} disabled={!activeChange}>
+                  Undo
+                </button>
+              </div>
+              <div className="review-control-row">
+                <button className="btn-accept" onClick={() => applyDecisionToIdentical("accepted")} disabled={!activeChange || identicalCountLabel === 0}>
+                  Accept identical
+                </button>
+                <button className="btn-reject" onClick={() => applyDecisionToIdentical("rejected")} disabled={!activeChange || identicalCountLabel === 0}>
+                  Reject identical
+                </button>
+                <span className="identical-count">Identical matches: {identicalCountLabel}</span>
+              </div>
+              <div className="review-control-row">
+                <button className="btn-accept" onClick={() => setAllUndecidedTo("accepted")}>Accept all remaining</button>
+                <button className="btn-reject" onClick={() => setAllUndecidedTo("rejected")}>Reject all remaining</button>
+              </div>
             </div>
 
             {activePair && (

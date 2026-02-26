@@ -7,6 +7,7 @@ interface ReviewStore {
   showWhitespaceChanges: boolean;
   setSession: (session: ReviewSession | null) => void;
   setDecision: (changeId: string, decision: Decision) => void;
+  setDecisions: (changeIds: string[], decision: Decision) => void;
   setCurrentChangeIndex: (index: number) => void;
   moveToNext: () => void;
   moveToPrevious: () => void;
@@ -38,6 +39,22 @@ export const useReviewStore = create<ReviewStore>((set, get) => ({
             ...state.session.decisions,
             [changeId]: decision,
           },
+        }),
+      };
+    }),
+  setDecisions: (changeIds, decision) =>
+    set((state) => {
+      if (!state.session || changeIds.length === 0) {
+        return state;
+      }
+      const nextDecisions = { ...state.session.decisions };
+      changeIds.forEach((changeId) => {
+        nextDecisions[changeId] = decision;
+      });
+      return {
+        session: withUpdatedTimestamp({
+          ...state.session,
+          decisions: nextDecisions,
         }),
       };
     }),
