@@ -115,4 +115,16 @@ describe("session creation", () => {
     expect(session.changes.map((change) => change.sourceText)).toEqual(["Beast Tamer", "Level"]);
     expect(session.changes.map((change) => change.fixedText)).toEqual(["beast tamer", "level"]);
   });
+
+  it("merges numeric reformat chunks across unchanged punctuation", () => {
+    const source = "<p>battle power is: 7590, while</p>";
+    const fixed = "<p>battle power is 7,590, while</p>";
+    const session = createSessionFromTexts(source, fixed);
+
+    expect(session.paragraphPairs).toHaveLength(1);
+    expect(session.changes).toHaveLength(1);
+    expect(session.changes[0].type).toBe("replace");
+    expect(session.changes[0].sourceText).toBe(": 7590");
+    expect(session.changes[0].fixedText).toBe(" 7,590");
+  });
 });

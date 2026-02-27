@@ -31,6 +31,21 @@ function isWhitespaceOnly(value: string): boolean {
   return value.trim().length === 0;
 }
 
+function hasNumericEditContent(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  if (/[A-Za-z]/.test(trimmed)) {
+    return false;
+  }
+  return /[0-9]/.test(trimmed);
+}
+
+function isPunctuationOnlyGap(value: string): boolean {
+  return /^[^\w\s]+$/.test(value);
+}
+
 function getMovedPayloadText(
   previous: PendingChange,
   current: PendingChange,
@@ -79,6 +94,18 @@ function canMergeNeighboringChanges(
     return true;
   }
 
+  if (isPunctuationOnlyGap(sourceGap)) {
+    const previousSourceText = sourceTokens.slice(previous.sourceSpan.start, previous.sourceSpan.end).join("");
+    const previousFixedText = fixedTokens.slice(previous.fixedSpan.start, previous.fixedSpan.end).join("");
+    const currentSourceText = sourceTokens.slice(current.sourceSpan.start, current.sourceSpan.end).join("");
+    const currentFixedText = fixedTokens.slice(current.fixedSpan.start, current.fixedSpan.end).join("");
+    const previousLooksNumeric = hasNumericEditContent(previousSourceText) || hasNumericEditContent(previousFixedText);
+    const currentLooksNumeric = hasNumericEditContent(currentSourceText) || hasNumericEditContent(currentFixedText);
+    if (previousLooksNumeric && currentLooksNumeric) {
+      return true;
+    }
+  }
+
   return isWhitespaceOnly(sourceGap);
 }
 
@@ -102,6 +129,52 @@ function mergeNeighboringChanges(changes: PendingChange[], sourceTokens: string[
   }
 
   return merged;
+}
+
+function trimCommonBoundaryTokens(
+  change: PendingChange,
+  sourceTokens: string[],
+  fixedTokens: string[],
+): PendingChange {
+  let sourceStart = change.sourceSpan.start;
+  let sourceEnd = change.sourceSpan.end;
+  let fixedStart = change.fixedSpan.start;
+  let fixedEnd = change.fixedSpan.end;
+
+  while (
+    sourceStart < sourceEnd &&
+    fixedStart < fixedEnd &&
+    sourceTokens[sourceStart] === fixedTokens[fixedStart] &&
+    isPunctuationOnlyGap(sourceTokens[sourceStart])
+  ) {
+    sourceStart += 1;
+    fixedStart += 1;
+  }
+
+  while (
+    sourceEnd > sourceStart &&
+    fixedEnd > fixedStart &&
+    sourceTokens[sourceEnd - 1] === fixedTokens[fixedEnd - 1] &&
+    isPunctuationOnlyGap(sourceTokens[sourceEnd - 1])
+  ) {
+    sourceEnd -= 1;
+    fixedEnd -= 1;
+  }
+
+  return {
+    type: change.type,
+    sourceSpan: { start: sourceStart, end: sourceEnd },
+    fixedSpan: { start: fixedStart, end: fixedEnd },
+  };
+}
+
+function isNoOpChange(change: PendingChange, sourceTokens: string[], fixedTokens: string[]): boolean {
+  if (change.sourceSpan.start === change.sourceSpan.end && change.fixedSpan.start === change.fixedSpan.end) {
+    return true;
+  }
+  const sourceText = sourceTokens.slice(change.sourceSpan.start, change.sourceSpan.end).join("");
+  const fixedText = fixedTokens.slice(change.fixedSpan.start, change.fixedSpan.end).join("");
+  return sourceText === fixedText;
 }
 
 function createChange(
@@ -181,7 +254,15 @@ function buildChangesForPair(pairId: string, sourceParagraph: string, fixedParag
   }
 
   const merged = mergeNeighboringChanges(pending, sourceTokenized.tokens, fixedTokenized.tokens);
-  return merged.map((change, index) =>
+  const trimmed = merged
+    .map((change) => trimCommonBoundaryTokens(change, sourceTokenized.tokens, fixedTokenized.tokens))
+    .filter((change) => !isNoOpChange(change, sourceTokenized.tokens, fixedTokenized.tokens))
+    .map((change) => ({
+      ...change,
+      type: change.type === "move" ? "move" : classifyChangeType(change.sourceSpan, change.fixedSpan),
+    }));
+
+  return trimmed.map((change, index) =>
     createChange(
       pairId,
       index,
