@@ -1,12 +1,47 @@
 import type { ChangeEvent } from "react";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { createSessionFromTexts } from "./lib/diffEngine";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { buildMergedOutput } from "./lib/merge";
 import { loadPersistedState, savePersistedState } from "./lib/persistence";
 import { isWhitespaceOnly, normalizeQuotesToCurly, shouldEnableSmartQuotes, splitParagraphs, tokenizeWithOffsets } from "./lib/text";
 import { useReviewStore } from "./store/sessionStore";
 import type { Change, Decision, ReviewSession } from "./types";
 import "./styles.css";
+
+type SessionWorkerRequest =
+  | {
+      id: number;
+      type: "create";
+      sourceText: string;
+      fixedText: string;
+    }
+  | {
+      id: number;
+      type: "rebuild";
+      session: ReviewSession;
+    };
+
+type SessionWorkerResponse =
+  | {
+      id: number;
+      ok: true;
+      session: ReviewSession;
+    }
+  | {
+      id: number;
+      ok: false;
+      error: string;
+    };
+
+type SessionWorkerTask =
+  | {
+      type: "create";
+      sourceText: string;
+      fixedText: string;
+    }
+  | {
+      type: "rebuild";
+      session: ReviewSession;
+    };
 
 function isWhitespaceChange(change: Change): boolean {
   return isWhitespaceOnly(change.sourceText) && isWhitespaceOnly(change.fixedText);
@@ -77,53 +112,6 @@ function countDecisions(changes: Change[], decisions: Record<string, Decision>):
   return { accepted, rejected, undecided };
 }
 
-function changeDecisionKey(change: Change): string {
-  return [change.type, change.sourceText, change.fixedText, change.contextBefore, change.contextAfter].join("\u0000");
-}
-
-function changeDecisionKeyWithoutType(change: Change): string {
-  return [change.sourceText, change.fixedText, change.contextBefore, change.contextAfter].join("\u0000");
-}
-
-function rebuildSessionWithCurrentEngine(session: ReviewSession): ReviewSession {
-  const rebuilt = createSessionFromTexts(session.sourceText, session.fixedText);
-  const oldBuckets = new Map<string, Decision[]>();
-  const oldBucketsNoType = new Map<string, Decision[]>();
-
-  session.changes.forEach((change) => {
-    const decision = session.decisions[change.changeId] ?? "undecided";
-    const keyWithType = changeDecisionKey(change);
-    const withTypeBucket = oldBuckets.get(keyWithType) ?? [];
-    withTypeBucket.push(decision);
-    oldBuckets.set(keyWithType, withTypeBucket);
-
-    const keyWithoutType = changeDecisionKeyWithoutType(change);
-    const withoutTypeBucket = oldBucketsNoType.get(keyWithoutType) ?? [];
-    withoutTypeBucket.push(decision);
-    oldBucketsNoType.set(keyWithoutType, withoutTypeBucket);
-  });
-
-  const nextDecisions: Record<string, Decision> = {};
-  rebuilt.changes.forEach((change) => {
-    const bucket = oldBuckets.get(changeDecisionKey(change)) ?? oldBucketsNoType.get(changeDecisionKeyWithoutType(change));
-    if (!bucket || bucket.length === 0) {
-      nextDecisions[change.changeId] = "undecided";
-      return;
-    }
-    const first = bucket[0];
-    const unanimous = bucket.every((entry) => entry === first);
-    nextDecisions[change.changeId] = unanimous ? first : "undecided";
-  });
-
-  return {
-    ...rebuilt,
-    id: session.id,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-    decisions: nextDecisions,
-  };
-}
-
 function changeIdentityKey(change: Change): string {
   return `${change.type}\u0000${change.sourceText}\u0000${change.fixedText}`;
 }
@@ -154,10 +142,23 @@ function App() {
   const [inputError, setInputError] = useState("");
   const [smartQuotesOutput, setSmartQuotesOutput] = useState(true);
   const [skipDecidedOnAdvance, setSkipDecidedOnAdvance] = useState(true);
+  const [isBusy, setIsBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const changeListRef = useRef<HTMLUListElement>(null);
   const outputRef = useRef<HTMLTextAreaElement>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const nextWorkerRequestIdRef = useRef(1);
+  const pendingWorkerRequestsRef = useRef(
+    new Map<
+      number,
+      {
+        resolve: (session: ReviewSession) => void;
+        reject: (error: Error) => void;
+      }
+    >(),
+  );
 
   const session = useReviewStore((state) => state.session);
   const currentChangeIndex = useReviewStore((state) => state.currentChangeIndex);
@@ -170,10 +171,62 @@ function App() {
   const setAllUndecidedTo = useReviewStore((state) => state.setAllUndecidedTo);
 
   useEffect(() => {
-    loadPersistedState()
-      .then((persisted) => {
+    const worker = new Worker(new URL("./workers/sessionWorker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (event: MessageEvent<SessionWorkerResponse>) => {
+      const response = event.data;
+      const pending = pendingWorkerRequestsRef.current.get(response.id);
+      if (!pending) {
+        return;
+      }
+      pendingWorkerRequestsRef.current.delete(response.id);
+      if (response.ok) {
+        pending.resolve(response.session);
+      } else {
+        pending.reject(new Error(response.error));
+      }
+    };
+    workerRef.current = worker;
+    return () => {
+      workerRef.current = null;
+      worker.terminate();
+      pendingWorkerRequestsRef.current.forEach(({ reject }) => reject(new Error("Session worker terminated")));
+      pendingWorkerRequestsRef.current.clear();
+    };
+  }, []);
+
+  const runSessionWorkerTask = useCallback(
+    (task: SessionWorkerTask): Promise<ReviewSession> =>
+      new Promise((resolve, reject) => {
+        if (!workerRef.current) {
+          reject(new Error("Session worker is unavailable"));
+          return;
+        }
+        const id = nextWorkerRequestIdRef.current;
+        nextWorkerRequestIdRef.current += 1;
+        pendingWorkerRequestsRef.current.set(id, { resolve, reject });
+        const payload = { id, ...task } as SessionWorkerRequest;
+        workerRef.current.postMessage(payload);
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const hydrateFromStorage = async () => {
+      try {
+        setIsBusy(true);
+        setBusyLabel("Loading session...");
+        const persisted = await loadPersistedState();
+        if (cancelled) {
+          return;
+        }
         if (persisted) {
-          const hydratedSession = persisted.session ? rebuildSessionWithCurrentEngine(persisted.session) : null;
+          const hydratedSession = persisted.session
+            ? await runSessionWorkerTask({ type: "rebuild", session: persisted.session })
+            : null;
+          if (cancelled) {
+            return;
+          }
           setSession(hydratedSession);
           setCurrentChangeIndex(persisted.currentChangeIndex);
           setShowWhitespaceChanges(persisted.showWhitespaceChanges);
@@ -190,21 +243,38 @@ function App() {
             setSmartQuotesOutput(persisted.smartQuotesOutput);
           }
         }
-      })
-      .finally(() => setHydrated(true));
-  }, [setCurrentChangeIndex, setSession, setShowWhitespaceChanges]);
+      } catch {
+        if (!cancelled) {
+          setInputError("Could not load saved session.");
+        }
+      } finally {
+        if (!cancelled) {
+          setBusyLabel("");
+          setIsBusy(false);
+          setHydrated(true);
+        }
+      }
+    };
+    hydrateFromStorage();
+    return () => {
+      cancelled = true;
+    };
+  }, [runSessionWorkerTask, setCurrentChangeIndex, setSession, setShowWhitespaceChanges]);
 
   useEffect(() => {
     if (!hydrated) {
       return;
     }
-    savePersistedState({
-      session,
-      currentChangeIndex,
-      showWhitespaceChanges,
-      smartQuotesOutput,
-      skipDecidedOnAdvance,
-    }).catch(() => undefined);
+    const timeoutId = window.setTimeout(() => {
+      savePersistedState({
+        session,
+        currentChangeIndex,
+        showWhitespaceChanges,
+        smartQuotesOutput,
+        skipDecidedOnAdvance,
+      }).catch(() => undefined);
+    }, 350);
+    return () => window.clearTimeout(timeoutId);
   }, [session, currentChangeIndex, showWhitespaceChanges, smartQuotesOutput, skipDecidedOnAdvance, hydrated]);
 
   const visibleChanges = useMemo(() => {
@@ -277,12 +347,25 @@ function App() {
     return session.paragraphPairs.find((pair) => pair.pairId === activeChange.pairId) ?? null;
   }, [session, activeChange]);
 
+  const changesByPairId = useMemo(() => {
+    const grouped = new Map<string, Change[]>();
+    if (!session) {
+      return grouped;
+    }
+    session.changes.forEach((change) => {
+      const bucket = grouped.get(change.pairId) ?? [];
+      bucket.push(change);
+      grouped.set(change.pairId, bucket);
+    });
+    return grouped;
+  }, [session]);
+
   const activePairChanges = useMemo(() => {
-    if (!session || !activePair) {
+    if (!activePair) {
       return [];
     }
-    return session.changes.filter((change) => change.pairId === activePair.pairId);
-  }, [session, activePair]);
+    return changesByPairId.get(activePair.pairId) ?? [];
+  }, [activePair, changesByPairId]);
 
   const visibleDecisionCounts = useMemo(() => {
     if (!session) {
@@ -326,7 +409,7 @@ function App() {
     textarea.scrollTop = Math.round(maxScroll * ratio);
   }, [activePair, mergedOutput, rawMergedOutput, session]);
 
-  const handleGenerateDiff = () => {
+  const handleGenerateDiff = async () => {
     if (!sourceInput.trim() || !fixedInput.trim()) {
       setInputError("Both original and fixed text are required.");
       return;
@@ -335,11 +418,24 @@ function App() {
       setInputError("Input is too large for this first version. Please review smaller sections.");
       return;
     }
-    const nextSession = createSessionFromTexts(sourceInput, fixedInput);
-    setSession(nextSession);
-    setSmartQuotesOutput(shouldEnableSmartQuotes(sourceInput));
-    setCurrentChangeIndex(0);
-    setInputError("");
+    try {
+      setIsBusy(true);
+      setBusyLabel("Generating diff...");
+      const nextSession = await runSessionWorkerTask({
+        type: "create",
+        sourceText: sourceInput,
+        fixedText: fixedInput,
+      });
+      setSession(nextSession);
+      setSmartQuotesOutput(shouldEnableSmartQuotes(sourceInput));
+      setCurrentChangeIndex(0);
+      setInputError("");
+    } catch {
+      setInputError("Could not generate diff.");
+    } finally {
+      setBusyLabel("");
+      setIsBusy(false);
+    }
   };
 
   const handleDecision = (decision: Decision) => {
@@ -390,6 +486,9 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isBusy) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) {
         return;
@@ -410,7 +509,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeChange, currentChangeIndex, visibleChanges.length, session, skipDecidedOnAdvance]);
+  }, [activeChange, currentChangeIndex, visibleChanges.length, session, skipDecidedOnAdvance, isBusy]);
 
   const copyMergedText = async () => {
     if (!mergedOutput) {
@@ -451,6 +550,8 @@ function App() {
       return;
     }
     try {
+      setIsBusy(true);
+      setBusyLabel("Importing session...");
       const text = await file.text();
       const parsed = JSON.parse(text);
       if (
@@ -463,7 +564,7 @@ function App() {
       ) {
         throw new Error("Invalid session schema");
       }
-      const rebuilt = rebuildSessionWithCurrentEngine(parsed as ReviewSession);
+      const rebuilt = await runSessionWorkerTask({ type: "rebuild", session: parsed as ReviewSession });
       setSession(rebuilt);
       setCurrentChangeIndex(0);
       setSourceInput(rebuilt.sourceText);
@@ -474,6 +575,8 @@ function App() {
       setInputError("Could not import session JSON.");
     } finally {
       event.target.value = "";
+      setBusyLabel("");
+      setIsBusy(false);
     }
   };
 
@@ -501,16 +604,18 @@ function App() {
       </section>
 
       <div className="toolbar">
-        <button onClick={handleGenerateDiff}>Generate Diff</button>
-        {session && <button onClick={resetSession}>Start new review</button>}
+        <button onClick={() => void handleGenerateDiff()} disabled={isBusy}>Generate Diff</button>
+        {session && <button onClick={resetSession} disabled={isBusy}>Start new review</button>}
         <label className="checkbox-row">
           <input
             type="checkbox"
             checked={showWhitespaceChanges}
             onChange={(event) => setShowWhitespaceChanges(event.target.checked)}
+            disabled={isBusy}
           />
           Show whitespace-only changes
         </label>
+        {isBusy && <span className="busy-text">{busyLabel || "Working..."}</span>}
         {inputError && <span className="error-text">{inputError}</span>}
       </div>
 
@@ -525,33 +630,34 @@ function App() {
             </div>
             <div className="review-controls">
               <div className="review-control-row">
-                <button onClick={() => jump(-1)}>Prev (K)</button>
-                <button onClick={() => jump(1)}>Next (J)</button>
+                <button onClick={() => jump(-1)} disabled={isBusy}>Prev (K)</button>
+                <button onClick={() => jump(1)} disabled={isBusy}>Next (J)</button>
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
                     checked={skipDecidedOnAdvance}
                     onChange={(event) => setSkipDecidedOnAdvance(event.target.checked)}
+                    disabled={isBusy}
                   />
                   Skip decided on auto-advance
                 </label>
               </div>
               <div className="review-control-row">
-                <button className="btn-accept" onClick={() => handleDecision("accepted")} disabled={!activeChange}>
+                <button className="btn-accept" onClick={() => handleDecision("accepted")} disabled={isBusy || !activeChange}>
                   Accept (A)
                 </button>
-                <button className="btn-reject" onClick={() => handleDecision("rejected")} disabled={!activeChange}>
+                <button className="btn-reject" onClick={() => handleDecision("rejected")} disabled={isBusy || !activeChange}>
                   Reject (R)
                 </button>
-                <button onClick={() => activeChange && setDecision(activeChange.changeId, "undecided")} disabled={!activeChange}>
+                <button onClick={() => activeChange && setDecision(activeChange.changeId, "undecided")} disabled={isBusy || !activeChange}>
                   Undo
                 </button>
               </div>
               <div className="review-control-row">
-                <button className="btn-accept" onClick={() => applyDecisionToIdentical("accepted")} disabled={!activeChange || identicalCountLabel === 0}>
+                <button className="btn-accept" onClick={() => applyDecisionToIdentical("accepted")} disabled={isBusy || !activeChange || identicalCountLabel === 0}>
                   Accept identical
                 </button>
-                <button className="btn-reject" onClick={() => applyDecisionToIdentical("rejected")} disabled={!activeChange || identicalCountLabel === 0}>
+                <button className="btn-reject" onClick={() => applyDecisionToIdentical("rejected")} disabled={isBusy || !activeChange || identicalCountLabel === 0}>
                   Reject identical
                 </button>
                 <span className="identical-count">Identical matches: {identicalCountLabel}</span>
@@ -614,25 +720,26 @@ function App() {
               </p>
             )}
             <div className="output-actions">
-              <button onClick={copyMergedText}>Copy</button>
-              <button onClick={exportMergedText}>Export .txt</button>
-              <button onClick={exportSession}>Export session .json</button>
-              <button onClick={() => importInputRef.current?.click()}>Import session .json</button>
+              <button onClick={() => void copyMergedText()} disabled={isBusy}>Copy</button>
+              <button onClick={exportMergedText} disabled={isBusy}>Export .txt</button>
+              <button onClick={exportSession} disabled={isBusy}>Export session .json</button>
+              <button onClick={() => importInputRef.current?.click()} disabled={isBusy}>Import session .json</button>
               <label className="checkbox-row">
                 <input
                   type="checkbox"
                   checked={smartQuotesOutput}
                   onChange={(event) => setSmartQuotesOutput(event.target.checked)}
+                  disabled={isBusy}
                 />
                 Smart curly quotes in output
               </label>
             </div>
             <div className="bulk-actions">
               <span className="bulk-actions-label">Bulk actions</span>
-              <button className="btn-accept" onClick={() => setAllUndecidedTo("accepted")} disabled={visibleDecisionCounts.undecided === 0}>
+              <button className="btn-accept" onClick={() => setAllUndecidedTo("accepted")} disabled={isBusy || visibleDecisionCounts.undecided === 0}>
                 Accept all remaining
               </button>
-              <button className="btn-reject" onClick={() => setAllUndecidedTo("rejected")} disabled={visibleDecisionCounts.undecided === 0}>
+              <button className="btn-reject" onClick={() => setAllUndecidedTo("rejected")} disabled={isBusy || visibleDecisionCounts.undecided === 0}>
                 Reject all remaining
               </button>
             </div>

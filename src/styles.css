@@ -169,6 +169,11 @@ button:disabled {
   color: var(--error);
 }
 
+.busy-text {
+  color: var(--text-soft);
+  font-size: 0.9rem;
+}
+
 .review-layout {
   display: grid;
   grid-template-columns: 2fr 1fr;

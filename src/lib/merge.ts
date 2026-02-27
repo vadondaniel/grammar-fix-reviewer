@@ -67,8 +67,15 @@ export function buildMergedOutput(session: ReviewSession, options?: BuildMergedO
     }
   });
 
+  const changesByPairId = new Map<string, Change[]>();
+  session.changes.forEach((change) => {
+    const bucket = changesByPairId.get(change.pairId) ?? [];
+    bucket.push(change);
+    changesByPairId.set(change.pairId, bucket);
+  });
+
   const mergedParagraphs = session.paragraphPairs.map((pair) => {
-    const pairChanges = session.changes.filter((change) => change.pairId === pair.pairId);
+    const pairChanges = changesByPairId.get(pair.pairId) ?? [];
     return applyAcceptedChanges(pair.sourceParagraph, pair.fixedParagraph, pairChanges, session.decisions);
   });
 
