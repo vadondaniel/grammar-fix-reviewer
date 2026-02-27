@@ -74,6 +74,21 @@ function changeTypeMark(type: Change["type"]): string {
   return type.charAt(0).toUpperCase();
 }
 
+function renderInlineTokenValue(value: string): ReactNode {
+  if (value.length === 0) {
+    return "∅";
+  }
+  if (!isWhitespaceOnly(value)) {
+    return value;
+  }
+  const visibleWhitespace = value
+    .replace(/ /g, "␠")
+    .replace(/\t/g, "⇥")
+    .replace(/\r/g, "␍")
+    .replace(/\n/g, "↵\n");
+  return <span className="inline-whitespace-mark">{visibleWhitespace}</span>;
+}
+
 function countDecisions(changes: Change[], decisions: Record<string, Decision>): {
   accepted: number;
   rejected: number;
@@ -1218,9 +1233,9 @@ function InlineTokenView({
         <span className="inline-decision-pill" title={decision} aria-label={decision}>
           {decisionMark(decision)}
         </span>
-        <span className="inline-old-token">{sourceSlice || "∅"}</span>
+        <span className="inline-old-token">{renderInlineTokenValue(sourceSlice)}</span>
         <span className="inline-connector">→</span>
-        <span className="inline-new-token">{fixedSlice || "∅"}</span>
+        <span className="inline-new-token">{renderInlineTokenValue(fixedSlice)}</span>
       </span>,
     );
     nodeIndex += 1;

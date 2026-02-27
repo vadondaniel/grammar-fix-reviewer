@@ -465,6 +465,11 @@ button:disabled {
   text-decoration-color: color-mix(in srgb, var(--move) 70%, var(--text) 30%);
 }
 
+.inline-whitespace-mark {
+  color: color-mix(in srgb, var(--text-soft) 88%, var(--text) 12%);
+  letter-spacing: 0.02em;
+}
+
 .inline-change-group.decision-accepted {
   border-color: color-mix(in srgb, var(--accepted) 60%, var(--text) 40%);
 }
