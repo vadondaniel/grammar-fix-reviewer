@@ -71,40 +71,6 @@ function changeTypeMark(type: Change["type"]): string {
   return type.charAt(0).toUpperCase();
 }
 
-function parsePixelValue(value: string): number {
-  const parsed = Number.parseFloat(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function estimateWrappedLineCount(text: string, columns: number): number {
-  const safeColumns = Math.max(1, columns);
-  return text.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(line.length / safeColumns)), 0);
-}
-
-function estimateTextareaColumns(textarea: HTMLTextAreaElement): number {
-  const styles = window.getComputedStyle(textarea);
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-  if (!context) {
-    return 80;
-  }
-  context.font = `${styles.fontStyle} ${styles.fontWeight} ${styles.fontSize} ${styles.fontFamily}`;
-  const charWidth = context.measureText("M").width || 8;
-  const horizontalPadding = parsePixelValue(styles.paddingLeft) + parsePixelValue(styles.paddingRight);
-  const contentWidth = Math.max(1, textarea.clientWidth - horizontalPadding);
-  return Math.max(1, Math.floor(contentWidth / charWidth));
-}
-
-function estimateVisibleLineCount(textarea: HTMLTextAreaElement): number {
-  const styles = window.getComputedStyle(textarea);
-  const fontSize = parsePixelValue(styles.fontSize) || 14;
-  const explicitLineHeight = parsePixelValue(styles.lineHeight);
-  const lineHeight = explicitLineHeight > 0 ? explicitLineHeight : fontSize * 1.2;
-  const verticalPadding = parsePixelValue(styles.paddingTop) + parsePixelValue(styles.paddingBottom);
-  const contentHeight = Math.max(1, textarea.clientHeight - verticalPadding);
-  return Math.max(1, Math.floor(contentHeight / lineHeight));
-}
-
 function countDecisions(changes: Change[], decisions: Record<string, Decision>): {
   accepted: number;
   rejected: number;
@@ -171,7 +137,7 @@ function App() {
   const [hydrated, setHydrated] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const changeListRef = useRef<HTMLUListElement>(null);
-  const outputRef = useRef<HTMLTextAreaElement>(null);
+  const outputRef = useRef<HTMLDivElement>(null);
   const workerRef = useRef<Worker | null>(null);
   const nextWorkerRequestIdRef = useRef(1);
   const pendingWorkerRequestsRef = useRef(
@@ -379,12 +345,30 @@ function App() {
     };
   }, [rawMergedOutput, smartQuotesOutput]);
 
+  const mergedPreviewParagraphs = useMemo(() => {
+    if (!mergedOutput) {
+      return [];
+    }
+    const paragraphs = splitParagraphs(mergedOutput.text);
+    if (paragraphs.length > 0) {
+      return paragraphs;
+    }
+    return [mergedOutput.text];
+  }, [mergedOutput]);
+
   const activePair = useMemo(() => {
     if (!session || !activeChange) {
       return null;
     }
     return session.paragraphPairs.find((pair) => pair.pairId === activeChange.pairId) ?? null;
   }, [session, activeChange]);
+
+  const activeOutputParagraphIndex = useMemo(() => {
+    if (!session || !activePair) {
+      return -1;
+    }
+    return session.paragraphPairs.findIndex((pair) => pair.pairId === activePair.pairId);
+  }, [session, activePair]);
 
   const changesByPairId = useMemo(() => {
     const grouped = new Map<string, Change[]>();
@@ -424,29 +408,30 @@ function App() {
   const identicalCountLabel = identicalChangeIds.length;
 
   useEffect(() => {
-    if (!session || !activePair || !mergedOutput || !outputRef.current) {
+    if (!outputRef.current || activeOutputParagraphIndex < 0) {
       return;
     }
-    const pairIndex = session.paragraphPairs.findIndex((pair) => pair.pairId === activePair.pairId);
-    if (pairIndex < 0) {
+    const container = outputRef.current;
+    const targetParagraph = container.querySelector<HTMLElement>(
+      `[data-output-paragraph-index="${activeOutputParagraphIndex}"]`,
+    );
+    if (!targetParagraph) {
       return;
     }
-    const textarea = outputRef.current;
-    const columns = estimateTextareaColumns(textarea);
-    const mergedParagraphs = rawMergedOutput?.paragraphTexts ?? splitParagraphs(mergedOutput.text);
-    let visualLinesBefore = 0;
-    for (let i = 0; i < pairIndex && i < mergedParagraphs.length; i += 1) {
-      visualLinesBefore += estimateWrappedLineCount(mergedParagraphs[i], columns);
-      visualLinesBefore += 1;
+
+    const paragraphTop = targetParagraph.offsetTop - container.clientTop;
+    const paragraphBottom = paragraphTop + targetParagraph.offsetHeight;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight;
+
+    if (paragraphTop < viewTop || paragraphBottom > viewBottom) {
+      const centeredTop = Math.max(
+        0,
+        paragraphTop - Math.max(0, (container.clientHeight - targetParagraph.offsetHeight) / 2),
+      );
+      container.scrollTop = centeredTop;
     }
-    const totalVisualLines = estimateWrappedLineCount(mergedOutput.text, columns);
-    const visibleLines = estimateVisibleLineCount(textarea);
-    const maxStartLine = Math.max(0, totalVisualLines - visibleLines);
-    const targetStartLine = Math.min(maxStartLine, Math.max(0, visualLinesBefore));
-    const ratio = maxStartLine > 0 ? targetStartLine / maxStartLine : 0;
-    const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
-    textarea.scrollTop = Math.round(maxScroll * ratio);
-  }, [activePair, mergedOutput, rawMergedOutput, session]);
+  }, [activeOutputParagraphIndex, mergedPreviewParagraphs]);
 
   const handleGenerateDiff = async () => {
     if (!sourceInput.trim() || !fixedInput.trim()) {
@@ -816,7 +801,17 @@ function App() {
                 Reject all remaining
               </button>
             </div>
-            <textarea ref={outputRef} className="output-area" readOnly value={mergedOutput?.text ?? ""} />
+            <div ref={outputRef} className="output-area output-preview">
+              {mergedPreviewParagraphs.map((paragraphText, index) => (
+                <p
+                  key={`merged-paragraph-${index}`}
+                  data-output-paragraph-index={index}
+                  className={`output-paragraph ${index === activeOutputParagraphIndex ? "active-output-paragraph" : ""}`}
+                >
+                  {paragraphText || "\u00A0"}
+                </p>
+              ))}
+            </div>
           </section>
         </div>
       )}
@@ -935,7 +930,17 @@ function App() {
                   Reject all remaining
                 </button>
               </div>
-              <textarea ref={outputRef} className="output-area focus-output-area" readOnly value={mergedOutput?.text ?? ""} />
+              <div ref={outputRef} className="output-area output-preview focus-output-area">
+                {mergedPreviewParagraphs.map((paragraphText, index) => (
+                  <p
+                    key={`focus-merged-paragraph-${index}`}
+                    data-output-paragraph-index={index}
+                    className={`output-paragraph ${index === activeOutputParagraphIndex ? "active-output-paragraph" : ""}`}
+                  >
+                    {paragraphText || "\u00A0"}
+                  </p>
+                ))}
+              </div>
             </section>
           </div>
 
