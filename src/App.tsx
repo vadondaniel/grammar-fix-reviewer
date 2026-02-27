@@ -43,6 +43,8 @@ type SessionWorkerTask =
       session: ReviewSession;
     };
 
+type SelectionOrigin = "default" | "change-list";
+
 function isWhitespaceChange(change: Change): boolean {
   return isWhitespaceOnly(change.sourceText) && isWhitespaceOnly(change.fixedText);
 }
@@ -159,7 +161,16 @@ function App() {
   const setCurrentChangeIndex = useReviewStore((state) => state.setCurrentChangeIndex);
   const setShowWhitespaceChanges = useReviewStore((state) => state.setShowWhitespaceChanges);
   const setAllUndecidedTo = useReviewStore((state) => state.setAllUndecidedTo);
+  const selectionOriginRef = useRef<SelectionOrigin>("default");
   const isFocusModeActive = Boolean(session && focusMode);
+
+  const setCurrentChangeIndexWithOrigin = useCallback(
+    (index: number, origin: SelectionOrigin = "default") => {
+      selectionOriginRef.current = origin;
+      setCurrentChangeIndex(index);
+    },
+    [setCurrentChangeIndex],
+  );
 
   useEffect(() => {
     const worker = new Worker(new URL("./workers/sessionWorker.ts", import.meta.url), { type: "module" });
@@ -219,7 +230,7 @@ function App() {
             return;
           }
           setSession(hydratedSession);
-          setCurrentChangeIndex(persisted.currentChangeIndex);
+          setCurrentChangeIndexWithOrigin(persisted.currentChangeIndex);
           setShowWhitespaceChanges(persisted.showWhitespaceChanges);
           if (typeof persisted.skipDecidedOnAdvance === "boolean") {
             setSkipDecidedOnAdvance(persisted.skipDecidedOnAdvance);
@@ -253,7 +264,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [runSessionWorkerTask, setCurrentChangeIndex, setSession, setShowWhitespaceChanges]);
+  }, [runSessionWorkerTask, setCurrentChangeIndexWithOrigin, setSession, setShowWhitespaceChanges]);
 
   useEffect(() => {
     if (!hydrated) {
@@ -307,21 +318,22 @@ function App() {
     if (!activeChange || !changeListRef.current) {
       return;
     }
+    const block = selectionOriginRef.current === "change-list" ? "nearest" : "center";
     const activeItem = changeListRef.current.querySelector<HTMLLIElement>(
       `[data-change-id="${activeChange.changeId}"]`,
     );
-    activeItem?.scrollIntoView({ block: "center", behavior: "auto" });
+    activeItem?.scrollIntoView({ block, behavior: "auto" });
   }, [activeChange]);
 
   useEffect(() => {
     if (visibleChanges.length === 0) {
-      setCurrentChangeIndex(0);
+      setCurrentChangeIndexWithOrigin(0);
       return;
     }
     if (currentChangeIndex >= visibleChanges.length) {
-      setCurrentChangeIndex(visibleChanges.length - 1);
+      setCurrentChangeIndexWithOrigin(visibleChanges.length - 1);
     }
-  }, [currentChangeIndex, setCurrentChangeIndex, visibleChanges.length]);
+  }, [currentChangeIndex, setCurrentChangeIndexWithOrigin, visibleChanges.length]);
 
   const deferredSession = useDeferredValue(session);
 
@@ -411,14 +423,19 @@ function App() {
     if (!outputRef.current || activeOutputParagraphIndex < 0) {
       return;
     }
+    const block = selectionOriginRef.current === "change-list" ? "nearest" : "center";
     const targetParagraph = outputRef.current.querySelector<HTMLElement>(
       `[data-output-paragraph-index="${activeOutputParagraphIndex}"]`,
     );
     if (!targetParagraph) {
       return;
     }
-    targetParagraph.scrollIntoView({ block: "center", behavior: "auto" });
+    targetParagraph.scrollIntoView({ block, behavior: "auto" });
   }, [activeOutputParagraphIndex, mergedPreviewParagraphs]);
+
+  useEffect(() => {
+    selectionOriginRef.current = "default";
+  }, [currentChangeIndex]);
 
   const handleGenerateDiff = async () => {
     if (!sourceInput.trim() || !fixedInput.trim()) {
@@ -439,7 +456,7 @@ function App() {
       });
       setSession(nextSession);
       setSmartQuotesOutput(shouldEnableSmartQuotes(sourceInput));
-      setCurrentChangeIndex(0);
+      setCurrentChangeIndexWithOrigin(0);
       setInputError("");
     } catch {
       setInputError("Could not generate diff.");
@@ -462,7 +479,7 @@ function App() {
       const nextIndex = skipDecidedOnAdvance
         ? findNextUndecidedIndex(visibleChanges, projectedDecisions, currentChangeIndex)
         : Math.min(currentChangeIndex + 1, visibleChanges.length - 1);
-      setCurrentChangeIndex(nextIndex);
+      setCurrentChangeIndexWithOrigin(nextIndex);
     }
   };
 
@@ -484,7 +501,7 @@ function App() {
       const nextIndex = skipDecidedOnAdvance
         ? findNextUndecidedIndex(visibleChanges, projectedDecisions, currentChangeIndex)
         : Math.min(currentChangeIndex + 1, visibleChanges.length - 1);
-      setCurrentChangeIndex(nextIndex);
+      setCurrentChangeIndexWithOrigin(nextIndex);
     }
   };
 
@@ -492,13 +509,13 @@ function App() {
     if (visibleChanges.length === 0) {
       return;
     }
-    setCurrentChangeIndex(Math.max(0, Math.min(currentChangeIndex + delta, visibleChanges.length - 1)));
+    setCurrentChangeIndexWithOrigin(Math.max(0, Math.min(currentChangeIndex + delta, visibleChanges.length - 1)));
   };
 
   const selectVisibleChangeById = (changeId: string) => {
     const nextIndex = visibleChangeIndexById.get(changeId);
     if (nextIndex !== undefined) {
-      setCurrentChangeIndex(nextIndex);
+      setCurrentChangeIndexWithOrigin(nextIndex);
     }
   };
 
@@ -508,7 +525,7 @@ function App() {
     }
     const target = findFirstUndecidedIndex(visibleChanges, session.decisions);
     if (target >= 0) {
-      setCurrentChangeIndex(target);
+      setCurrentChangeIndexWithOrigin(target);
     }
   };
 
@@ -594,7 +611,7 @@ function App() {
       }
       const rebuilt = await runSessionWorkerTask({ type: "rebuild", session: parsed as ReviewSession });
       setSession(rebuilt);
-      setCurrentChangeIndex(0);
+      setCurrentChangeIndexWithOrigin(0);
       setSourceInput(rebuilt.sourceText);
       setFixedInput(rebuilt.fixedText);
       setSmartQuotesOutput(shouldEnableSmartQuotes(rebuilt.sourceText));
@@ -610,7 +627,7 @@ function App() {
 
   const resetSession = () => {
     setSession(null);
-    setCurrentChangeIndex(0);
+    setCurrentChangeIndexWithOrigin(0);
     setFocusMode(false);
   };
 
@@ -743,7 +760,7 @@ function App() {
                     key={change.changeId}
                     data-change-id={change.changeId}
                     className={`${decisionClass(decision)} ${activeChange?.changeId === change.changeId ? "active-row" : ""}`}
-                    onClick={() => setCurrentChangeIndex(index)}
+                    onClick={() => setCurrentChangeIndexWithOrigin(index, "change-list")}
                   >
                     <span className="change-kind">{change.type}</span>
                     <span className="change-text">
@@ -830,7 +847,7 @@ function App() {
                       key={change.changeId}
                       data-change-id={change.changeId}
                       className={`${decisionClass(decision)} ${activeChange?.changeId === change.changeId ? "active-row" : ""}`}
-                      onClick={() => setCurrentChangeIndex(index)}
+                      onClick={() => setCurrentChangeIndexWithOrigin(index, "change-list")}
                     >
                       <span className="change-kind" title={change.type} aria-label={change.type}>
                         {changeTypeMark(change.type)}
