@@ -307,6 +307,16 @@ function App() {
     return visibleChanges[visibleChanges.length - 1];
   }, [visibleChanges, currentChangeIndex]);
 
+  const visibleChangeIndexById = useMemo(() => {
+    const indexById = new Map<string, number>();
+    visibleChanges.forEach((change, index) => {
+      indexById.set(change.changeId, index);
+    });
+    return indexById;
+  }, [visibleChanges]);
+
+  const visibleChangeIdSet = useMemo(() => new Set(visibleChanges.map((change) => change.changeId)), [visibleChanges]);
+
   useEffect(() => {
     if (!activeChange || !changeListRef.current) {
       return;
@@ -491,6 +501,13 @@ function App() {
       return;
     }
     setCurrentChangeIndex(Math.max(0, Math.min(currentChangeIndex + delta, visibleChanges.length - 1)));
+  };
+
+  const selectVisibleChangeById = (changeId: string) => {
+    const nextIndex = visibleChangeIndexById.get(changeId);
+    if (nextIndex !== undefined) {
+      setCurrentChangeIndex(nextIndex);
+    }
   };
 
   const jumpToFirstUndecided = () => {
@@ -697,6 +714,8 @@ function App() {
                     changes={activePairChanges}
                     decisions={session.decisions}
                     activeChangeId={activeChange?.changeId ?? ""}
+                    selectableChangeIds={visibleChangeIdSet}
+                    onSelectChange={selectVisibleChangeById}
                   />
                 </div>
                 <div className="diff-side">
@@ -707,6 +726,8 @@ function App() {
                     changes={activePairChanges}
                     decisions={session.decisions}
                     activeChangeId={activeChange?.changeId ?? ""}
+                    selectableChangeIds={visibleChangeIdSet}
+                    onSelectChange={selectVisibleChangeById}
                   />
                 </div>
               </div>
@@ -780,17 +801,29 @@ interface TokenViewProps {
   changes: Change[];
   decisions: Record<string, Decision>;
   activeChangeId: string;
+  selectableChangeIds: Set<string>;
+  onSelectChange: (changeId: string) => void;
 }
 
-function TokenView({ paragraph, side, changes, decisions, activeChangeId }: TokenViewProps) {
+function TokenView({
+  paragraph,
+  side,
+  changes,
+  decisions,
+  activeChangeId,
+  selectableChangeIds,
+  onSelectChange,
+}: TokenViewProps) {
   const tokenized = tokenizeWithOffsets(paragraph);
   const tokenClasses: string[][] = tokenized.tokens.map(() => []);
+  const tokenChangeIds: string[][] = tokenized.tokens.map(() => []);
 
   changes.forEach((change) => {
     const span = side === "source" ? change.sourceSpan : change.fixedSpan;
     const decision = decisions[change.changeId];
     for (let i = span.start; i < span.end; i += 1) {
       tokenClasses[i]?.push(change.type, decisionClass(decision));
+      tokenChangeIds[i]?.push(change.changeId);
       if (change.changeId === activeChangeId) {
         tokenClasses[i]?.push("active-token");
       }
@@ -799,11 +832,28 @@ function TokenView({ paragraph, side, changes, decisions, activeChangeId }: Toke
 
   return (
     <p className="token-view">
-      {tokenized.tokens.map((token, index) => (
-        <span key={`${index}-${tokenized.offsets[index]?.start ?? 0}`} className={tokenClasses[index].join(" ")}>
-          {token}
-        </span>
-      ))}
+      {tokenized.tokens.map((token, index) => {
+        const selectableIds = tokenChangeIds[index]?.filter((changeId) => selectableChangeIds.has(changeId)) ?? [];
+        const nextChangeId =
+          selectableIds.find((changeId) => changeId !== activeChangeId) ??
+          selectableIds[0] ??
+          null;
+
+        const classes = [...tokenClasses[index]];
+        if (nextChangeId) {
+          classes.push("clickable-token");
+        }
+
+        return (
+          <span
+            key={`${index}-${tokenized.offsets[index]?.start ?? 0}`}
+            className={classes.join(" ")}
+            onClick={nextChangeId ? () => onSelectChange(nextChangeId) : undefined}
+          >
+            {token}
+          </span>
+        );
+      })}
     </p>
   );
 }

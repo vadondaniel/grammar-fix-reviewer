@@ -328,6 +328,15 @@ button:disabled {
   border-radius: 2px;
 }
 
+.clickable-token {
+  cursor: pointer;
+}
+
+.clickable-token:hover {
+  background: color-mix(in srgb, var(--active) 16%, transparent);
+  border-radius: 2px;
+}
+
 .change-list {
   list-style: none;
   padding: 0;
