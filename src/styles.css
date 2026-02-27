@@ -60,6 +60,8 @@ body {
   margin: 0;
   color: var(--text);
   background: linear-gradient(160deg, var(--bg-grad-start) 0%, var(--bg-grad-end) 100%);
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
 }
 
 .app-shell {
@@ -178,10 +180,29 @@ button:disabled {
   align-items: baseline;
 }
 
+.panel-header span {
+  min-width: 170px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .review-controls {
   display: grid;
   gap: 0.45rem;
   margin-bottom: 0.7rem;
+  position: sticky;
+  top: 0.45rem;
+  z-index: 5;
+  padding: 0.35rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel-bg) 96%, transparent);
+  border: 1px solid var(--diff-border);
+}
+
+.reviewer-panel {
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .review-control-row {
@@ -199,6 +220,8 @@ button:disabled {
   color: var(--text-soft);
   font-size: 0.9rem;
   padding-left: 0.3rem;
+  min-width: 140px;
+  font-variant-numeric: tabular-nums;
 }
 
 .bulk-actions {
@@ -339,5 +362,18 @@ button:disabled {
   .review-layout,
   .diff-columns {
     grid-template-columns: 1fr;
+  }
+
+  .reviewer-panel {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .review-controls {
+    position: static;
+  }
+
+  .panel-header span {
+    min-width: 0;
   }
 }
