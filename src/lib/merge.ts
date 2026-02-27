@@ -35,7 +35,7 @@ function applyAcceptedChanges(sourceParagraph: string, fixedParagraph: string, c
     const nonInsert = atCursor.filter((change) => change.type !== "insert");
     const accepted = nonInsert.find((change) => decisions[change.changeId] === "accepted");
     if (accepted) {
-      if (accepted.type === "replace") {
+      if (accepted.type === "replace" || accepted.type === "move") {
         out.push(...fixedTokens.slice(accepted.fixedSpan.start, accepted.fixedSpan.end));
       }
       cursor = accepted.sourceSpan.end;

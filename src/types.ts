@@ -15,7 +15,7 @@ export interface ParagraphPair {
 export interface Change {
   changeId: string;
   pairId: string;
-  type: "insert" | "delete" | "replace";
+  type: "insert" | "delete" | "replace" | "move";
   sourceSpan: TextSpan;
   fixedSpan: TextSpan;
   sourceText: string;

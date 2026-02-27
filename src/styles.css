@@ -19,6 +19,7 @@
   --row-top-border: #d9e0ea;
   --diff-border: #d5dde8;
   --replace: #a56f00;
+  --move: #0d7a99;
   --accepted: #d5f5de;
   --rejected: #f5d8d8;
   --undecided: #f9f1ce;
@@ -44,6 +45,7 @@
     --row-top-border: #40546f;
     --diff-border: #3f526e;
     --replace: #e0b14d;
+    --move: #74c2db;
     --accepted: #215335;
     --rejected: #5a2a2a;
     --undecided: #5a4f1e;
@@ -292,6 +294,14 @@ button:disabled {
 .replace {
   text-decoration-line: underline;
   text-decoration-color: var(--replace);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.16em;
+}
+
+.move {
+  text-decoration-line: underline;
+  text-decoration-color: var(--move);
+  text-decoration-style: dotted;
   text-decoration-thickness: 2px;
   text-underline-offset: 0.16em;
 }

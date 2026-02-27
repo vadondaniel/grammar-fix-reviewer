@@ -55,4 +55,64 @@ describe("session creation", () => {
     expect(secondPairChanges[0].sourceText).toBe(". Physical");
     expect(secondPairChanges[0].fixedText).toBe("— physical");
   });
+
+  it("merges delete+insert punctuation moves around quotes into a single change", () => {
+    const source = "<p>“No!”</p>";
+    const fixed = "<p>“No”!</p>";
+    const session = createSessionFromTexts(source, fixed);
+
+    expect(session.paragraphPairs).toHaveLength(1);
+    expect(session.changes).toHaveLength(1);
+    expect(session.changes[0].type).toBe("move");
+    expect(session.changes[0].sourceText).toBe("!”");
+    expect(session.changes[0].fixedText).toBe("”!");
+  });
+
+  it("merges delete+insert word moves into a single change", () => {
+    const source = "<p>cold wind blew</p>";
+    const fixed = "<p>wind cold blew</p>";
+    const session = createSessionFromTexts(source, fixed);
+
+    expect(session.paragraphPairs).toHaveLength(1);
+    expect(session.changes).toHaveLength(1);
+    expect(session.changes[0].type).toBe("move");
+    expect(session.changes[0].sourceText).toBe("cold wind ");
+    expect(session.changes[0].fixedText).toBe("wind cold ");
+  });
+
+  it("merges 'for but a moment' to 'but for a moment' as a move", () => {
+    const source = "<p>His water shield held for but a moment.</p>";
+    const fixed = "<p>His water shield held but for a moment.</p>";
+    const session = createSessionFromTexts(source, fixed);
+
+    expect(session.paragraphPairs).toHaveLength(1);
+    expect(session.changes).toHaveLength(1);
+    expect(session.changes[0].type).toBe("move");
+    expect(session.changes[0].sourceText).toBe("for but ");
+    expect(session.changes[0].fixedText).toBe("but for ");
+  });
+
+  it("merges moved phrase around 'imprinting ... as law' as a move", () => {
+    const source = "<p>A giant sigil captured the magic, imprinting upon the world her word as law.</p>";
+    const fixed = "<p>A giant sigil captured the magic, imprinting her word upon the world as law.</p>";
+    const session = createSessionFromTexts(source, fixed);
+
+    expect(session.paragraphPairs).toHaveLength(1);
+    expect(session.changes).toHaveLength(1);
+    expect(session.changes[0].type).toBe("move");
+    expect(session.changes[0].sourceText).toBe("upon the world her word ");
+    expect(session.changes[0].fixedText).toBe("her word upon the world ");
+  });
+
+  it("does not merge adjacent case-only word replacements", () => {
+    const source = "<p>Beast Tamer, Level</p>";
+    const fixed = "<p>beast tamer, level</p>";
+    const session = createSessionFromTexts(source, fixed);
+
+    expect(session.paragraphPairs).toHaveLength(1);
+    expect(session.changes).toHaveLength(3);
+    expect(session.changes.every((change) => change.type === "replace")).toBe(true);
+    expect(session.changes.map((change) => change.sourceText)).toEqual(["Beast", "Tamer", "Level"]);
+    expect(session.changes.map((change) => change.fixedText)).toEqual(["beast", "tamer", "level"]);
+  });
 });

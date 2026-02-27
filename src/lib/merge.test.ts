@@ -25,4 +25,17 @@ describe("merged output", () => {
     const merged = buildMergedOutput(session);
     expect(merged.text).toBe(source);
   });
+
+  it("applies accepted move changes", () => {
+    const source = "<p>cold wind blew</p>";
+    const fixed = "<p>wind cold blew</p>";
+    const session = createSessionFromTexts(source, fixed);
+
+    expect(session.changes).toHaveLength(1);
+    expect(session.changes[0].type).toBe("move");
+    session.decisions[session.changes[0].changeId] = "accepted";
+
+    const merged = buildMergedOutput(session);
+    expect(merged.text).toBe(fixed);
+  });
 });

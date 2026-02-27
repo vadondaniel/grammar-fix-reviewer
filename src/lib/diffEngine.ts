@@ -31,6 +31,52 @@ function isWhitespaceOnly(value: string): boolean {
   return value.trim().length === 0;
 }
 
+function isLowSignalGap(value: string): boolean {
+  return value.length > 0 && !/[A-Za-z0-9]/.test(value);
+}
+
+function isCaseOnlyReplacement(change: PendingChange, sourceTokens: string[], fixedTokens: string[]): boolean {
+  if (change.type !== "replace") {
+    return false;
+  }
+  const sourceText = sourceTokens.slice(change.sourceSpan.start, change.sourceSpan.end).join("");
+  const fixedText = fixedTokens.slice(change.fixedSpan.start, change.fixedSpan.end).join("");
+  if (sourceText === fixedText) {
+    return false;
+  }
+  if (sourceText.toLowerCase() !== fixedText.toLowerCase()) {
+    return false;
+  }
+  return /^[A-Za-z]+$/.test(sourceText) && /^[A-Za-z]+$/.test(fixedText);
+}
+
+function getMovedPayloadText(
+  previous: PendingChange,
+  current: PendingChange,
+  sourceTokens: string[],
+  fixedTokens: string[],
+): string | null {
+  if (previous.type === "delete" && current.type === "insert") {
+    const deletedText = sourceTokens.slice(previous.sourceSpan.start, previous.sourceSpan.end).join("");
+    const insertedText = fixedTokens.slice(current.fixedSpan.start, current.fixedSpan.end).join("");
+    if (deletedText === insertedText && deletedText.trim().length > 0) {
+      return deletedText;
+    }
+    return null;
+  }
+
+  if (previous.type === "insert" && current.type === "delete") {
+    const insertedText = fixedTokens.slice(previous.fixedSpan.start, previous.fixedSpan.end).join("");
+    const deletedText = sourceTokens.slice(current.sourceSpan.start, current.sourceSpan.end).join("");
+    if (insertedText === deletedText && insertedText.trim().length > 0) {
+      return insertedText;
+    }
+    return null;
+  }
+
+  return null;
+}
+
 function canMergeNeighboringChanges(
   previous: PendingChange,
   current: PendingChange,
@@ -43,7 +89,26 @@ function canMergeNeighboringChanges(
 
   const sourceGap = sourceTokens.slice(previous.sourceSpan.end, current.sourceSpan.start).join("");
   const fixedGap = fixedTokens.slice(previous.fixedSpan.end, current.fixedSpan.start).join("");
-  return sourceGap === fixedGap && isWhitespaceOnly(sourceGap);
+  if (sourceGap !== fixedGap) {
+    return false;
+  }
+
+  const movedPayload = getMovedPayloadText(previous, current, sourceTokens, fixedTokens);
+  if (
+    movedPayload === null &&
+    isCaseOnlyReplacement(previous, sourceTokens, fixedTokens) &&
+    isCaseOnlyReplacement(current, sourceTokens, fixedTokens)
+  ) {
+    return false;
+  }
+
+  const wordGap = /[A-Za-z0-9]/.test(sourceGap);
+
+  return (
+    isWhitespaceOnly(sourceGap) ||
+    isLowSignalGap(sourceGap) ||
+    (movedPayload !== null && wordGap && sourceGap.length <= 60)
+  );
 }
 
 function mergeNeighboringChanges(changes: PendingChange[], sourceTokens: string[], fixedTokens: string[]): PendingChange[] {
@@ -59,9 +124,10 @@ function mergeNeighboringChanges(changes: PendingChange[], sourceTokens: string[
       continue;
     }
 
+    const mergedAsMove = getMovedPayloadText(previous, current, sourceTokens, fixedTokens) !== null;
     previous.sourceSpan.end = current.sourceSpan.end;
     previous.fixedSpan.end = current.fixedSpan.end;
-    previous.type = classifyChangeType(previous.sourceSpan, previous.fixedSpan);
+    previous.type = mergedAsMove ? "move" : classifyChangeType(previous.sourceSpan, previous.fixedSpan);
   }
 
   return merged;
