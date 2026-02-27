@@ -409,15 +409,17 @@ function App() {
     return countDecisions(visibleChanges, session.decisions);
   }, [session, visibleChanges]);
 
-  const identicalChangeIds = useMemo(() => {
+  const identicalPeerChangeIds = useMemo(() => {
     if (!activeChange || !session) {
       return [];
     }
     const targetKey = changeIdentityKey(activeChange);
-    return session.changes.filter((change) => changeIdentityKey(change) === targetKey).map((change) => change.changeId);
+    return session.changes
+      .filter((change) => changeIdentityKey(change) === targetKey && change.changeId !== activeChange.changeId)
+      .map((change) => change.changeId);
   }, [activeChange, session]);
 
-  const identicalCountLabel = identicalChangeIds.length;
+  const identicalCountLabel = identicalPeerChangeIds.length;
 
   useEffect(() => {
     if (!outputRef.current || activeOutputParagraphIndex < 0) {
@@ -487,15 +489,16 @@ function App() {
     if (!activeChange || !session) {
       return;
     }
-    if (identicalChangeIds.length === 0) {
+    if (identicalPeerChangeIds.length === 0) {
       return;
     }
+    const targetChangeIds = [activeChange.changeId, ...identicalPeerChangeIds];
 
-    setDecisions(identicalChangeIds, decision);
+    setDecisions(targetChangeIds, decision);
 
     if (visibleChanges.length > 0) {
       const projectedDecisions = { ...session.decisions };
-      identicalChangeIds.forEach((changeId) => {
+      targetChangeIds.forEach((changeId) => {
         projectedDecisions[changeId] = decision;
       });
       const nextIndex = skipDecidedOnAdvance
