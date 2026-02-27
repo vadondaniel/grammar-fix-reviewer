@@ -104,15 +104,15 @@ describe("session creation", () => {
     expect(session.changes[0].fixedText).toBe("her word upon the world ");
   });
 
-  it("does not merge adjacent case-only word replacements", () => {
+  it("merges across whitespace but not unchanged punctuation gaps", () => {
     const source = "<p>Beast Tamer, Level</p>";
     const fixed = "<p>beast tamer, level</p>";
     const session = createSessionFromTexts(source, fixed);
 
     expect(session.paragraphPairs).toHaveLength(1);
-    expect(session.changes).toHaveLength(3);
+    expect(session.changes).toHaveLength(2);
     expect(session.changes.every((change) => change.type === "replace")).toBe(true);
-    expect(session.changes.map((change) => change.sourceText)).toEqual(["Beast", "Tamer", "Level"]);
-    expect(session.changes.map((change) => change.fixedText)).toEqual(["beast", "tamer", "level"]);
+    expect(session.changes.map((change) => change.sourceText)).toEqual(["Beast Tamer", "Level"]);
+    expect(session.changes.map((change) => change.fixedText)).toEqual(["beast tamer", "level"]);
   });
 });
