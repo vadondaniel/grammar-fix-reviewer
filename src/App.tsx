@@ -57,6 +57,20 @@ function decisionClass(decision: Decision): string {
   return "decision-undecided";
 }
 
+function decisionMark(decision: Decision): string {
+  if (decision === "accepted") {
+    return "✓";
+  }
+  if (decision === "rejected") {
+    return "✕";
+  }
+  return "·";
+}
+
+function changeTypeMark(type: Change["type"]): string {
+  return type.charAt(0).toUpperCase();
+}
+
 function parsePixelValue(value: string): number {
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -151,6 +165,7 @@ function App() {
   const [inputError, setInputError] = useState("");
   const [smartQuotesOutput, setSmartQuotesOutput] = useState(true);
   const [skipDecidedOnAdvance, setSkipDecidedOnAdvance] = useState(true);
+  const [focusMode, setFocusMode] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
   const [hydrated, setHydrated] = useState(false);
@@ -178,6 +193,7 @@ function App() {
   const setCurrentChangeIndex = useReviewStore((state) => state.setCurrentChangeIndex);
   const setShowWhitespaceChanges = useReviewStore((state) => state.setShowWhitespaceChanges);
   const setAllUndecidedTo = useReviewStore((state) => state.setAllUndecidedTo);
+  const isFocusModeActive = Boolean(session && focusMode);
 
   useEffect(() => {
     const worker = new Worker(new URL("./workers/sessionWorker.ts", import.meta.url), { type: "module" });
@@ -242,6 +258,9 @@ function App() {
           if (typeof persisted.skipDecidedOnAdvance === "boolean") {
             setSkipDecidedOnAdvance(persisted.skipDecidedOnAdvance);
           }
+          if (typeof persisted.focusMode === "boolean") {
+            setFocusMode(persisted.focusMode);
+          }
           if (hydratedSession) {
             setSourceInput(hydratedSession.sourceText);
             setFixedInput(hydratedSession.fixedText);
@@ -281,10 +300,11 @@ function App() {
         showWhitespaceChanges,
         smartQuotesOutput,
         skipDecidedOnAdvance,
+        focusMode,
       }).catch(() => undefined);
     }, 350);
     return () => window.clearTimeout(timeoutId);
-  }, [session, currentChangeIndex, showWhitespaceChanges, smartQuotesOutput, skipDecidedOnAdvance, hydrated]);
+  }, [session, currentChangeIndex, showWhitespaceChanges, smartQuotesOutput, skipDecidedOnAdvance, focusMode, hydrated]);
 
   const visibleChanges = useMemo(() => {
     if (!session) {
@@ -535,9 +555,9 @@ function App() {
       } else if (lower === "r") {
         handleDecision("rejected");
       } else if (lower === "j") {
-        jump(1);
-      } else if (lower === "k") {
         jump(-1);
+      } else if (lower === "k") {
+        jump(1);
       } else {
         return;
       }
@@ -619,43 +639,53 @@ function App() {
   const resetSession = () => {
     setSession(null);
     setCurrentChangeIndex(0);
+    setFocusMode(false);
   };
 
   return (
-    <div className="app-shell">
-      <header className="hero">
-        <h1>Grammar Change Reviewer</h1>
-        <p>Paste original and fixed text, review token-level edits, then export merged output.</p>
-      </header>
+    <div className={`app-shell ${isFocusModeActive ? "focus-mode-active" : ""}`}>
+      {!isFocusModeActive && (
+        <>
+          <header className="hero">
+            <h1>Grammar Change Reviewer</h1>
+            <p>Paste original and fixed text, review token-level edits, then export merged output.</p>
+          </header>
 
-      <section className="input-grid">
-        <div className="panel">
-          <h2>Original Text</h2>
-          <textarea value={sourceInput} onChange={(event) => setSourceInput(event.target.value)} />
-        </div>
-        <div className="panel">
-          <h2>Fixed Text</h2>
-          <textarea value={fixedInput} onChange={(event) => setFixedInput(event.target.value)} />
-        </div>
-      </section>
+          <section className="input-grid">
+            <div className="panel">
+              <h2>Original Text</h2>
+              <textarea value={sourceInput} onChange={(event) => setSourceInput(event.target.value)} />
+            </div>
+            <div className="panel">
+              <h2>Fixed Text</h2>
+              <textarea value={fixedInput} onChange={(event) => setFixedInput(event.target.value)} />
+            </div>
+          </section>
 
-      <div className="toolbar">
-        <button onClick={() => void handleGenerateDiff()} disabled={isBusy}>Generate Diff</button>
-        {session && <button onClick={resetSession} disabled={isBusy}>Start new review</button>}
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={showWhitespaceChanges}
-            onChange={(event) => setShowWhitespaceChanges(event.target.checked)}
-            disabled={isBusy}
-          />
-          Show whitespace-only changes
-        </label>
-        {isBusy && <span className="busy-text">{busyLabel || "Working..."}</span>}
-        {inputError && <span className="error-text">{inputError}</span>}
-      </div>
+          <div className="toolbar">
+            <button onClick={() => void handleGenerateDiff()} disabled={isBusy}>Generate Diff</button>
+            {session && <button onClick={resetSession} disabled={isBusy}>Start new review</button>}
+            {session && (
+              <button onClick={() => setFocusMode(true)} disabled={isBusy}>
+                Focus mode
+              </button>
+            )}
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={showWhitespaceChanges}
+                onChange={(event) => setShowWhitespaceChanges(event.target.checked)}
+                disabled={isBusy}
+              />
+              Show whitespace-only changes
+            </label>
+            {isBusy && <span className="busy-text">{busyLabel || "Working..."}</span>}
+            {inputError && <span className="error-text">{inputError}</span>}
+          </div>
+        </>
+      )}
 
-      {session && (
+      {session && !isFocusModeActive && (
         <div className="review-layout">
           <section className="panel reviewer-panel">
             <div className="panel-header">
@@ -666,8 +696,8 @@ function App() {
             </div>
             <div className="review-controls">
               <div className="review-control-row">
-                <button onClick={() => jump(-1)} disabled={isBusy}>Prev (K)</button>
-                <button onClick={() => jump(1)} disabled={isBusy}>Next (J)</button>
+                <button onClick={() => jump(-1)} disabled={isBusy}>Prev (J)</button>
+                <button onClick={() => jump(1)} disabled={isBusy}>Next (K)</button>
                 <button onClick={jumpToFirstUndecided} disabled={isBusy || visibleDecisionCounts.undecided === 0}>
                   Jump to first undecided
                 </button>
@@ -747,7 +777,7 @@ function App() {
                     <span className="change-text">
                       {change.sourceText || "∅"} {"->"} {change.fixedText || "∅"}
                     </span>
-                    <span>{decision}</span>
+                    <span className="decision-word">{decision}</span>
                   </li>
                 );
               })}
@@ -786,11 +816,170 @@ function App() {
                 Reject all remaining
               </button>
             </div>
-            <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={importSession} />
             <textarea ref={outputRef} className="output-area" readOnly value={mergedOutput?.text ?? ""} />
           </section>
         </div>
       )}
+
+      {session && isFocusModeActive && (
+        <>
+          <div className="focus-layout">
+            <section className="panel focus-list-panel">
+              <div className="panel-header">
+                <h2>Changes</h2>
+                <div className="panel-header-count">{visibleChanges.length}</div>
+              </div>
+              <div className="focus-list-toolbar">
+                <label className="focus-switch" title="Show whitespace-only changes">
+                  <input
+                    type="checkbox"
+                    checked={showWhitespaceChanges}
+                    onChange={(event) => setShowWhitespaceChanges(event.target.checked)}
+                    disabled={isBusy}
+                  />
+                  <span className="focus-switch-label">Whitespace-only</span>
+                </label>
+              </div>
+              <ul ref={changeListRef} className="change-list focus-change-list">
+                {visibleChanges.map((change, index) => {
+                  const decision = session.decisions[change.changeId];
+                  return (
+                    <li
+                      key={change.changeId}
+                      data-change-id={change.changeId}
+                      className={`${decisionClass(decision)} ${activeChange?.changeId === change.changeId ? "active-row" : ""}`}
+                      onClick={() => setCurrentChangeIndex(index)}
+                    >
+                      <span className="change-kind" title={change.type} aria-label={change.type}>
+                        {changeTypeMark(change.type)}
+                      </span>
+                      <span className="change-text">
+                        {change.sourceText || "∅"} {"->"} {change.fixedText || "∅"}
+                      </span>
+                      <span className="decision-mark" title={decision} aria-label={decision}>
+                        {decisionMark(decision)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+
+            <section className="panel focus-diff-panel">
+              <div className="panel-header">
+                <h2>Diff</h2>
+                <span>
+                  {visibleChanges.length === 0 ? "No visible changes" : `Change ${currentChangeIndex + 1} / ${visibleChanges.length}`}
+                </span>
+              </div>
+              {activePair && (
+                <div className="diff-columns">
+                  <div className="diff-side">
+                    <h3>Original</h3>
+                    {activePair.alignmentScore < 0.35 && <p className="warn">Low confidence paragraph alignment.</p>}
+                    <TokenView
+                      paragraph={activePair.sourceParagraph}
+                      side="source"
+                      changes={activePairChanges}
+                      decisions={session.decisions}
+                      activeChangeId={activeChange?.changeId ?? ""}
+                      selectableChangeIds={visibleChangeIdSet}
+                      onSelectChange={selectVisibleChangeById}
+                    />
+                  </div>
+                  <div className="diff-side">
+                    <h3>Fixed</h3>
+                    <TokenView
+                      paragraph={activePair.fixedParagraph}
+                      side="fixed"
+                      changes={activePairChanges}
+                      decisions={session.decisions}
+                      activeChangeId={activeChange?.changeId ?? ""}
+                      selectableChangeIds={visibleChangeIdSet}
+                      onSelectChange={selectVisibleChangeById}
+                    />
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="panel focus-output-panel">
+              <h2>Merged Output</h2>
+              {mergedOutput && (
+                <p className="counts">
+                  Accepted: {visibleDecisionCounts.accepted} | Rejected: {visibleDecisionCounts.rejected} | Undecided:{" "}
+                  {visibleDecisionCounts.undecided}
+                </p>
+              )}
+              <div className="output-actions">
+                <button onClick={() => void copyMergedText()} disabled={isBusy}>Copy</button>
+                <button onClick={exportMergedText} disabled={isBusy}>Export .txt</button>
+                <button onClick={exportSession} disabled={isBusy}>Export session .json</button>
+                <button onClick={() => importInputRef.current?.click()} disabled={isBusy}>Import session .json</button>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={smartQuotesOutput}
+                    onChange={(event) => setSmartQuotesOutput(event.target.checked)}
+                    disabled={isBusy}
+                  />
+                  Smart curly quotes in output
+                </label>
+              </div>
+              <div className="bulk-actions">
+                <span className="bulk-actions-label">Bulk actions</span>
+                <button className="btn-accept" onClick={() => setAllUndecidedTo("accepted")} disabled={isBusy || visibleDecisionCounts.undecided === 0}>
+                  Accept all remaining
+                </button>
+                <button className="btn-reject" onClick={() => setAllUndecidedTo("rejected")} disabled={isBusy || visibleDecisionCounts.undecided === 0}>
+                  Reject all remaining
+                </button>
+              </div>
+              <textarea ref={outputRef} className="output-area focus-output-area" readOnly value={mergedOutput?.text ?? ""} />
+            </section>
+          </div>
+
+          <div className="focus-dock">
+            <span className="focus-dock-status">
+              {visibleChanges.length === 0 ? "No visible changes" : `Change ${currentChangeIndex + 1} / ${visibleChanges.length}`}
+            </span>
+            <button onClick={() => jump(-1)} disabled={isBusy}>Prev (J)</button>
+            <button onClick={() => jump(1)} disabled={isBusy}>Next (K)</button>
+            <button onClick={jumpToFirstUndecided} disabled={isBusy || visibleDecisionCounts.undecided === 0}>
+              First undecided
+            </button>
+            <button className="btn-accept" onClick={() => handleDecision("accepted")} disabled={isBusy || !activeChange}>
+              Accept (A)
+            </button>
+            <button className="btn-reject" onClick={() => handleDecision("rejected")} disabled={isBusy || !activeChange}>
+              Reject (R)
+            </button>
+            <button onClick={() => activeChange && setDecision(activeChange.changeId, "undecided")} disabled={isBusy || !activeChange}>
+              Undo
+            </button>
+            <button className="btn-accept" onClick={() => applyDecisionToIdentical("accepted")} disabled={isBusy || !activeChange || identicalCountLabel === 0}>
+              Accept identical ({identicalCountLabel})
+            </button>
+            <button className="btn-reject" onClick={() => applyDecisionToIdentical("rejected")} disabled={isBusy || !activeChange || identicalCountLabel === 0}>
+              Reject identical ({identicalCountLabel})
+            </button>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={skipDecidedOnAdvance}
+                onChange={(event) => setSkipDecidedOnAdvance(event.target.checked)}
+                disabled={isBusy}
+              />
+              Skip decided
+            </label>
+            <button onClick={() => setFocusMode(false)} disabled={isBusy}>Exit focus</button>
+            {isBusy && <span className="busy-text">{busyLabel || "Working..."}</span>}
+            {inputError && <span className="error-text">{inputError}</span>}
+          </div>
+        </>
+      )}
+
+      <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={importSession} />
     </div>
   );
 }

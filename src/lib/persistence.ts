@@ -9,6 +9,7 @@ export interface PersistedState {
   showWhitespaceChanges: boolean;
   smartQuotesOutput?: boolean;
   skipDecidedOnAdvance?: boolean;
+  focusMode?: boolean;
 }
 
 export async function loadPersistedState(): Promise<PersistedState | null> {
