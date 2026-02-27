@@ -9,6 +9,64 @@ interface DiffChunk {
   removed?: boolean;
 }
 
+interface PendingChange {
+  type: Change["type"];
+  sourceSpan: { start: number; end: number };
+  fixedSpan: { start: number; end: number };
+}
+
+function classifyChangeType(sourceSpan: { start: number; end: number }, fixedSpan: { start: number; end: number }): Change["type"] {
+  const sourceLength = sourceSpan.end - sourceSpan.start;
+  const fixedLength = fixedSpan.end - fixedSpan.start;
+  if (sourceLength === 0 && fixedLength > 0) {
+    return "insert";
+  }
+  if (fixedLength === 0 && sourceLength > 0) {
+    return "delete";
+  }
+  return "replace";
+}
+
+function isWhitespaceOnly(value: string): boolean {
+  return value.trim().length === 0;
+}
+
+function canMergeNeighboringChanges(
+  previous: PendingChange,
+  current: PendingChange,
+  sourceTokens: string[],
+  fixedTokens: string[],
+): boolean {
+  if (current.sourceSpan.start < previous.sourceSpan.end || current.fixedSpan.start < previous.fixedSpan.end) {
+    return false;
+  }
+
+  const sourceGap = sourceTokens.slice(previous.sourceSpan.end, current.sourceSpan.start).join("");
+  const fixedGap = fixedTokens.slice(previous.fixedSpan.end, current.fixedSpan.start).join("");
+  return sourceGap === fixedGap && isWhitespaceOnly(sourceGap);
+}
+
+function mergeNeighboringChanges(changes: PendingChange[], sourceTokens: string[], fixedTokens: string[]): PendingChange[] {
+  const merged: PendingChange[] = [];
+  for (const current of changes) {
+    const previous = merged[merged.length - 1];
+    if (!previous || !canMergeNeighboringChanges(previous, current, sourceTokens, fixedTokens)) {
+      merged.push({
+        type: current.type,
+        sourceSpan: { ...current.sourceSpan },
+        fixedSpan: { ...current.fixedSpan },
+      });
+      continue;
+    }
+
+    previous.sourceSpan.end = current.sourceSpan.end;
+    previous.fixedSpan.end = current.fixedSpan.end;
+    previous.type = classifyChangeType(previous.sourceSpan, previous.fixedSpan);
+  }
+
+  return merged;
+}
+
 function createChange(
   pairId: string,
   changeIndex: number,
@@ -40,11 +98,10 @@ function buildChangesForPair(pairId: string, sourceParagraph: string, fixedParag
   const sourceTokenized = tokenizeWithOffsets(sourceParagraph);
   const fixedTokenized = tokenizeWithOffsets(fixedParagraph);
   const chunks = diffArrays(sourceTokenized.tokens, fixedTokenized.tokens) as DiffChunk[];
-  const changes: Change[] = [];
+  const pending: PendingChange[] = [];
 
   let sourcePos = 0;
   let fixedPos = 0;
-  let changeIndex = 0;
   for (let idx = 0; idx < chunks.length; idx += 1) {
     const chunk = chunks[idx];
     if (chunk.removed) {
@@ -52,53 +109,33 @@ function buildChangesForPair(pairId: string, sourceParagraph: string, fixedParag
       const removedLength = chunk.value.length;
       if (next?.added) {
         const addedLength = next.value.length;
-        changes.push(
-          createChange(
-            pairId,
-            changeIndex,
-            "replace",
-            { start: sourcePos, end: sourcePos + removedLength },
-            { start: fixedPos, end: fixedPos + addedLength },
-            sourceTokenized.tokens,
-            fixedTokenized.tokens,
-          ),
-        );
+        pending.push({
+          type: "replace",
+          sourceSpan: { start: sourcePos, end: sourcePos + removedLength },
+          fixedSpan: { start: fixedPos, end: fixedPos + addedLength },
+        });
         sourcePos += removedLength;
         fixedPos += addedLength;
         idx += 1;
       } else {
-        changes.push(
-          createChange(
-            pairId,
-            changeIndex,
-            "delete",
-            { start: sourcePos, end: sourcePos + removedLength },
-            { start: fixedPos, end: fixedPos },
-            sourceTokenized.tokens,
-            fixedTokenized.tokens,
-          ),
-        );
+        pending.push({
+          type: "delete",
+          sourceSpan: { start: sourcePos, end: sourcePos + removedLength },
+          fixedSpan: { start: fixedPos, end: fixedPos },
+        });
         sourcePos += removedLength;
       }
-      changeIndex += 1;
       continue;
     }
 
     if (chunk.added) {
       const addedLength = chunk.value.length;
-      changes.push(
-        createChange(
-          pairId,
-          changeIndex,
-          "insert",
-          { start: sourcePos, end: sourcePos },
-          { start: fixedPos, end: fixedPos + addedLength },
-          sourceTokenized.tokens,
-          fixedTokenized.tokens,
-        ),
-      );
+      pending.push({
+        type: "insert",
+        sourceSpan: { start: sourcePos, end: sourcePos },
+        fixedSpan: { start: fixedPos, end: fixedPos + addedLength },
+      });
       fixedPos += addedLength;
-      changeIndex += 1;
       continue;
     }
 
@@ -106,7 +143,18 @@ function buildChangesForPair(pairId: string, sourceParagraph: string, fixedParag
     fixedPos += chunk.value.length;
   }
 
-  return changes;
+  const merged = mergeNeighboringChanges(pending, sourceTokenized.tokens, fixedTokenized.tokens);
+  return merged.map((change, index) =>
+    createChange(
+      pairId,
+      index,
+      change.type,
+      change.sourceSpan,
+      change.fixedSpan,
+      sourceTokenized.tokens,
+      fixedTokenized.tokens,
+    ),
+  );
 }
 
 export function createSessionFromTexts(sourceText: string, fixedText: string): ReviewSession {

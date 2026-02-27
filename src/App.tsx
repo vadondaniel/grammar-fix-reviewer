@@ -5,7 +5,7 @@ import { buildMergedOutput } from "./lib/merge";
 import { loadPersistedState, savePersistedState } from "./lib/persistence";
 import { isWhitespaceOnly, normalizeQuotesToCurly, shouldEnableSmartQuotes, splitParagraphs, tokenizeWithOffsets } from "./lib/text";
 import { useReviewStore } from "./store/sessionStore";
-import type { Change, Decision } from "./types";
+import type { Change, Decision, ReviewSession } from "./types";
 import "./styles.css";
 
 function isWhitespaceChange(change: Change): boolean {
@@ -77,6 +77,43 @@ function countDecisions(changes: Change[], decisions: Record<string, Decision>):
   return { accepted, rejected, undecided };
 }
 
+function changeDecisionKey(change: Change): string {
+  return [change.type, change.sourceText, change.fixedText, change.contextBefore, change.contextAfter].join("\u0000");
+}
+
+function rebuildSessionWithCurrentEngine(session: ReviewSession): ReviewSession {
+  const rebuilt = createSessionFromTexts(session.sourceText, session.fixedText);
+  const oldBuckets = new Map<string, Decision[]>();
+
+  session.changes.forEach((change) => {
+    const decision = session.decisions[change.changeId] ?? "undecided";
+    const key = changeDecisionKey(change);
+    const bucket = oldBuckets.get(key) ?? [];
+    bucket.push(decision);
+    oldBuckets.set(key, bucket);
+  });
+
+  const nextDecisions: Record<string, Decision> = {};
+  rebuilt.changes.forEach((change) => {
+    const bucket = oldBuckets.get(changeDecisionKey(change));
+    if (!bucket || bucket.length === 0) {
+      nextDecisions[change.changeId] = "undecided";
+      return;
+    }
+    const first = bucket[0];
+    const unanimous = bucket.every((entry) => entry === first);
+    nextDecisions[change.changeId] = unanimous ? first : "undecided";
+  });
+
+  return {
+    ...rebuilt,
+    id: session.id,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    decisions: nextDecisions,
+  };
+}
+
 function changeIdentityKey(change: Change): string {
   return `${change.type}\u0000${change.sourceText}\u0000${change.fixedText}`;
 }
@@ -126,17 +163,18 @@ function App() {
     loadPersistedState()
       .then((persisted) => {
         if (persisted) {
-          setSession(persisted.session);
+          const hydratedSession = persisted.session ? rebuildSessionWithCurrentEngine(persisted.session) : null;
+          setSession(hydratedSession);
           setCurrentChangeIndex(persisted.currentChangeIndex);
           setShowWhitespaceChanges(persisted.showWhitespaceChanges);
           if (typeof persisted.skipDecidedOnAdvance === "boolean") {
             setSkipDecidedOnAdvance(persisted.skipDecidedOnAdvance);
           }
-          if (persisted.session) {
-            setSourceInput(persisted.session.sourceText);
-            setFixedInput(persisted.session.fixedText);
+          if (hydratedSession) {
+            setSourceInput(hydratedSession.sourceText);
+            setFixedInput(hydratedSession.fixedText);
             setSmartQuotesOutput(
-              persisted.smartQuotesOutput ?? shouldEnableSmartQuotes(persisted.session.sourceText),
+              persisted.smartQuotesOutput ?? shouldEnableSmartQuotes(hydratedSession.sourceText),
             );
           } else if (typeof persisted.smartQuotesOutput === "boolean") {
             setSmartQuotesOutput(persisted.smartQuotesOutput);
@@ -405,14 +443,22 @@ function App() {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.changes) || !Array.isArray(parsed.paragraphPairs)) {
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        typeof parsed.sourceText !== "string" ||
+        typeof parsed.fixedText !== "string" ||
+        !Array.isArray(parsed.changes) ||
+        !Array.isArray(parsed.paragraphPairs)
+      ) {
         throw new Error("Invalid session schema");
       }
-      setSession(parsed);
+      const rebuilt = rebuildSessionWithCurrentEngine(parsed as ReviewSession);
+      setSession(rebuilt);
       setCurrentChangeIndex(0);
-      setSourceInput(parsed.sourceText ?? "");
-      setFixedInput(parsed.fixedText ?? "");
-      setSmartQuotesOutput(shouldEnableSmartQuotes(parsed.sourceText ?? ""));
+      setSourceInput(rebuilt.sourceText);
+      setFixedInput(rebuilt.fixedText);
+      setSmartQuotesOutput(shouldEnableSmartQuotes(rebuilt.sourceText));
       setInputError("");
     } catch {
       setInputError("Could not import session JSON.");
