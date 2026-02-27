@@ -136,6 +136,15 @@ function findNextUndecidedIndex(changes: Change[], decisions: Record<string, Dec
   return Math.max(0, Math.min(fromIndex, changes.length - 1));
 }
 
+function findFirstUndecidedIndex(changes: Change[], decisions: Record<string, Decision>): number {
+  for (let i = 0; i < changes.length; i += 1) {
+    if (decisions[changes[i].changeId] === "undecided") {
+      return i;
+    }
+  }
+  return -1;
+}
+
 function App() {
   const [sourceInput, setSourceInput] = useState("");
   const [fixedInput, setFixedInput] = useState("");
@@ -484,6 +493,16 @@ function App() {
     setCurrentChangeIndex(Math.max(0, Math.min(currentChangeIndex + delta, visibleChanges.length - 1)));
   };
 
+  const jumpToFirstUndecided = () => {
+    if (!session || visibleChanges.length === 0) {
+      return;
+    }
+    const target = findFirstUndecidedIndex(visibleChanges, session.decisions);
+    if (target >= 0) {
+      setCurrentChangeIndex(target);
+    }
+  };
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isBusy) {
@@ -632,6 +651,9 @@ function App() {
               <div className="review-control-row">
                 <button onClick={() => jump(-1)} disabled={isBusy}>Prev (K)</button>
                 <button onClick={() => jump(1)} disabled={isBusy}>Next (J)</button>
+                <button onClick={jumpToFirstUndecided} disabled={isBusy || visibleDecisionCounts.undecided === 0}>
+                  Jump to first undecided
+                </button>
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
