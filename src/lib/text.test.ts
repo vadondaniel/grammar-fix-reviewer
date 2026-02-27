@@ -56,6 +56,11 @@ describe("text utilities", () => {
     expect(normalizeQuotesToCurly(text)).toBe("“Hello,” she said. It’s fine.");
   });
 
+  it("keeps doubled opening and closing double-quotes in the correct order", () => {
+    const text = "““No!””";
+    expect(normalizeQuotesToCurly(text)).toBe("““No!””");
+  });
+
   it("treats quote after sentence punctuation as opening", () => {
     const text = "”Read the terms. Out-loud,” the dwarf demanded. ”I don't want any misunderstandings.”";
     expect(normalizeQuotesToCurly(text)).toBe("“Read the terms. Out-loud,” the dwarf demanded. “I don’t want any misunderstandings.”");

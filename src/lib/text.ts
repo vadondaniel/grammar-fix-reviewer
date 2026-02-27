@@ -101,10 +101,23 @@ function isLikelyOpeningContext(previousChar: string, previousNonSpace: string):
   return /[.!?;:,\-–—]/.test(previousNonSpace);
 }
 
+function isLikelyClosingContext(nextChar: string): boolean {
+  if (nextChar.length === 0) {
+    return true;
+  }
+  if (/\s/.test(nextChar)) {
+    return true;
+  }
+  if (/[)\]}><]/.test(nextChar)) {
+    return true;
+  }
+  return /[.!?;:,]/.test(nextChar);
+}
+
 function normalizeQuotesToCurlySegment(text: string): string {
   let result = "";
   let previousNonSpace = "";
-  let inDoubleQuote = false;
+  let doubleQuoteDepth = 0;
   let inHtmlTag = false;
 
   for (let i = 0; i < text.length; i += 1) {
@@ -128,11 +141,37 @@ function normalizeQuotesToCurlySegment(text: string): string {
     }
 
     if (char === '"' || char === "“" || char === "”") {
-      const isOpening: boolean = !inDoubleQuote && isLikelyOpeningContext(previous, previousNonSpace);
-      const converted: string = isOpening ? "“" : "”";
-      result += converted;
-      inDoubleQuote = converted === "“";
+      let runEnd = i + 1;
+      while (runEnd < text.length) {
+        const runChar = text[runEnd];
+        if (runChar !== '"' && runChar !== "“" && runChar !== "”") {
+          break;
+        }
+        runEnd += 1;
+      }
+
+      const runLength = runEnd - i;
+      const nextChar = text[runEnd] ?? "";
+      const openingByPrev = isLikelyOpeningContext(previous, previousNonSpace);
+      const closingByNext = isLikelyClosingContext(nextChar);
+      let converted: "“" | "”";
+
+      if (openingByPrev && !closingByNext) {
+        converted = "“";
+      } else if (!openingByPrev && closingByNext) {
+        converted = "”";
+      } else {
+        converted = doubleQuoteDepth > 0 ? "”" : "“";
+      }
+
+      result += converted.repeat(runLength);
+      if (converted === "“") {
+        doubleQuoteDepth += runLength;
+      } else {
+        doubleQuoteDepth = Math.max(0, doubleQuoteDepth - runLength);
+      }
       previousNonSpace = converted;
+      i = runEnd - 1;
       continue;
     }
 
