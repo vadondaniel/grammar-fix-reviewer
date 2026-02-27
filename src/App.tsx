@@ -310,7 +310,7 @@ function App() {
     const activeItem = changeListRef.current.querySelector<HTMLLIElement>(
       `[data-change-id="${activeChange.changeId}"]`,
     );
-    activeItem?.scrollIntoView({ block: "nearest", behavior: "auto" });
+    activeItem?.scrollIntoView({ block: "center", behavior: "auto" });
   }, [activeChange]);
 
   useEffect(() => {
@@ -411,26 +411,13 @@ function App() {
     if (!outputRef.current || activeOutputParagraphIndex < 0) {
       return;
     }
-    const container = outputRef.current;
-    const targetParagraph = container.querySelector<HTMLElement>(
+    const targetParagraph = outputRef.current.querySelector<HTMLElement>(
       `[data-output-paragraph-index="${activeOutputParagraphIndex}"]`,
     );
     if (!targetParagraph) {
       return;
     }
-
-    const paragraphTop = targetParagraph.offsetTop - container.clientTop;
-    const paragraphBottom = paragraphTop + targetParagraph.offsetHeight;
-    const viewTop = container.scrollTop;
-    const viewBottom = viewTop + container.clientHeight;
-
-    if (paragraphTop < viewTop || paragraphBottom > viewBottom) {
-      const centeredTop = Math.max(
-        0,
-        paragraphTop - Math.max(0, (container.clientHeight - targetParagraph.offsetHeight) / 2),
-      );
-      container.scrollTop = centeredTop;
-    }
+    targetParagraph.scrollIntoView({ block: "center", behavior: "auto" });
   }, [activeOutputParagraphIndex, mergedPreviewParagraphs]);
 
   const handleGenerateDiff = async () => {
