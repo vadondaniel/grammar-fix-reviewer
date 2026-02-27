@@ -10,6 +10,7 @@ export interface PersistedState {
   smartQuotesOutput?: boolean;
   skipDecidedOnAdvance?: boolean;
   focusMode?: boolean;
+  diffViewMode?: "side-by-side" | "inline" | "stacked";
 }
 
 export async function loadPersistedState(): Promise<PersistedState | null> {

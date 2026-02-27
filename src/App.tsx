@@ -1,10 +1,10 @@
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { buildMergedOutput } from "./lib/merge";
 import { loadPersistedState, savePersistedState } from "./lib/persistence";
 import { isWhitespaceOnly, normalizeQuotesToCurly, shouldEnableSmartQuotes, splitParagraphs, tokenizeWithOffsets } from "./lib/text";
 import { useReviewStore } from "./store/sessionStore";
-import type { Change, Decision, ReviewSession } from "./types";
+import type { Change, Decision, ParagraphPair, ReviewSession } from "./types";
 import "./styles.css";
 
 type SessionWorkerRequest =
@@ -44,6 +44,7 @@ type SessionWorkerTask =
     };
 
 type SelectionOrigin = "default" | "change-list";
+type DiffViewMode = "side-by-side" | "inline" | "stacked";
 
 function isWhitespaceChange(change: Change): boolean {
   return isWhitespaceOnly(change.sourceText) && isWhitespaceOnly(change.fixedText);
@@ -134,6 +135,7 @@ function App() {
   const [smartQuotesOutput, setSmartQuotesOutput] = useState(true);
   const [skipDecidedOnAdvance, setSkipDecidedOnAdvance] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
+  const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>("side-by-side");
   const [isBusy, setIsBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
   const [hydrated, setHydrated] = useState(false);
@@ -238,6 +240,13 @@ function App() {
           if (typeof persisted.focusMode === "boolean") {
             setFocusMode(persisted.focusMode);
           }
+          if (
+            persisted.diffViewMode === "side-by-side" ||
+            persisted.diffViewMode === "inline" ||
+            persisted.diffViewMode === "stacked"
+          ) {
+            setDiffViewMode(persisted.diffViewMode);
+          }
           if (hydratedSession) {
             setSourceInput(hydratedSession.sourceText);
             setFixedInput(hydratedSession.fixedText);
@@ -278,10 +287,11 @@ function App() {
         smartQuotesOutput,
         skipDecidedOnAdvance,
         focusMode,
+        diffViewMode,
       }).catch(() => undefined);
     }, 350);
     return () => window.clearTimeout(timeoutId);
-  }, [session, currentChangeIndex, showWhitespaceChanges, smartQuotesOutput, skipDecidedOnAdvance, focusMode, hydrated]);
+  }, [session, currentChangeIndex, showWhitespaceChanges, smartQuotesOutput, skipDecidedOnAdvance, focusMode, diffViewMode, hydrated]);
 
   const visibleChanges = useMemo(() => {
     if (!session) {
@@ -693,6 +703,29 @@ function App() {
                 <button onClick={jumpToFirstUndecided} disabled={isBusy || visibleDecisionCounts.undecided === 0}>
                   Jump to first undecided
                 </button>
+                <div className="diff-mode-toggle" role="group" aria-label="Diff view mode">
+                  <button
+                    className={diffViewMode === "side-by-side" ? "mode-active" : ""}
+                    onClick={() => setDiffViewMode("side-by-side")}
+                    disabled={isBusy}
+                  >
+                    Side-by-side
+                  </button>
+                  <button
+                    className={diffViewMode === "inline" ? "mode-active" : ""}
+                    onClick={() => setDiffViewMode("inline")}
+                    disabled={isBusy}
+                  >
+                    Inline
+                  </button>
+                  <button
+                    className={diffViewMode === "stacked" ? "mode-active" : ""}
+                    onClick={() => setDiffViewMode("stacked")}
+                    disabled={isBusy}
+                  >
+                    Stacked
+                  </button>
+                </div>
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
@@ -726,33 +759,15 @@ function App() {
             </div>
 
             {activePair && (
-              <div className="diff-columns">
-                <div className="diff-side">
-                  <h3>Original</h3>
-                  {activePair.alignmentScore < 0.35 && <p className="warn">Low confidence paragraph alignment.</p>}
-                  <TokenView
-                    paragraph={activePair.sourceParagraph}
-                    side="source"
-                    changes={activePairChanges}
-                    decisions={session.decisions}
-                    activeChangeId={activeChange?.changeId ?? ""}
-                    selectableChangeIds={visibleChangeIdSet}
-                    onSelectChange={selectVisibleChangeById}
-                  />
-                </div>
-                <div className="diff-side">
-                  <h3>Fixed</h3>
-                  <TokenView
-                    paragraph={activePair.fixedParagraph}
-                    side="fixed"
-                    changes={activePairChanges}
-                    decisions={session.decisions}
-                    activeChangeId={activeChange?.changeId ?? ""}
-                    selectableChangeIds={visibleChangeIdSet}
-                    onSelectChange={selectVisibleChangeById}
-                  />
-                </div>
-              </div>
+              <PairDiffView
+                mode={diffViewMode}
+                pair={activePair}
+                changes={activePairChanges}
+                decisions={session.decisions}
+                activeChangeId={activeChange?.changeId ?? ""}
+                selectableChangeIds={visibleChangeIdSet}
+                onSelectChange={selectVisibleChangeById}
+              />
             )}
 
             <ul ref={changeListRef} className="change-list">
@@ -874,34 +889,41 @@ function App() {
                   {visibleChanges.length === 0 ? "No visible changes" : `Change ${currentChangeIndex + 1} / ${visibleChanges.length}`}
                 </span>
               </div>
-              {activePair && (
-                <div className="diff-columns">
-                  <div className="diff-side">
-                    <h3>Original</h3>
-                    {activePair.alignmentScore < 0.35 && <p className="warn">Low confidence paragraph alignment.</p>}
-                    <TokenView
-                      paragraph={activePair.sourceParagraph}
-                      side="source"
-                      changes={activePairChanges}
-                      decisions={session.decisions}
-                      activeChangeId={activeChange?.changeId ?? ""}
-                      selectableChangeIds={visibleChangeIdSet}
-                      onSelectChange={selectVisibleChangeById}
-                    />
-                  </div>
-                  <div className="diff-side">
-                    <h3>Fixed</h3>
-                    <TokenView
-                      paragraph={activePair.fixedParagraph}
-                      side="fixed"
-                      changes={activePairChanges}
-                      decisions={session.decisions}
-                      activeChangeId={activeChange?.changeId ?? ""}
-                      selectableChangeIds={visibleChangeIdSet}
-                      onSelectChange={selectVisibleChangeById}
-                    />
-                  </div>
+              <div className="diff-mode-toolbar">
+                <div className="diff-mode-toggle" role="group" aria-label="Diff view mode">
+                  <button
+                    className={diffViewMode === "side-by-side" ? "mode-active" : ""}
+                    onClick={() => setDiffViewMode("side-by-side")}
+                    disabled={isBusy}
+                  >
+                    Side-by-side
+                  </button>
+                  <button
+                    className={diffViewMode === "inline" ? "mode-active" : ""}
+                    onClick={() => setDiffViewMode("inline")}
+                    disabled={isBusy}
+                  >
+                    Inline
+                  </button>
+                  <button
+                    className={diffViewMode === "stacked" ? "mode-active" : ""}
+                    onClick={() => setDiffViewMode("stacked")}
+                    disabled={isBusy}
+                  >
+                    Stacked
+                  </button>
                 </div>
+              </div>
+              {activePair && (
+                <PairDiffView
+                  mode={diffViewMode}
+                  pair={activePair}
+                  changes={activePairChanges}
+                  decisions={session.decisions}
+                  activeChangeId={activeChange?.changeId ?? ""}
+                  selectableChangeIds={visibleChangeIdSet}
+                  onSelectChange={selectVisibleChangeById}
+                />
               )}
             </section>
 
@@ -1004,6 +1026,211 @@ interface TokenViewProps {
   activeChangeId: string;
   selectableChangeIds: Set<string>;
   onSelectChange: (changeId: string) => void;
+}
+
+interface PairDiffViewProps {
+  mode: DiffViewMode;
+  pair: ParagraphPair;
+  changes: Change[];
+  decisions: Record<string, Decision>;
+  activeChangeId: string;
+  selectableChangeIds: Set<string>;
+  onSelectChange: (changeId: string) => void;
+}
+
+function PairDiffView({
+  mode,
+  pair,
+  changes,
+  decisions,
+  activeChangeId,
+  selectableChangeIds,
+  onSelectChange,
+}: PairDiffViewProps) {
+  if (mode === "inline") {
+    return (
+      <div className="diff-side diff-inline-side">
+        {pair.alignmentScore < 0.35 && <p className="warn">Low confidence paragraph alignment.</p>}
+        <h3>Inline</h3>
+        <div className="inline-legend" aria-hidden="true">
+          <span className="inline-legend-item">
+            <span className="inline-legend-mark decision-accepted">✓</span>
+            Accepted
+          </span>
+          <span className="inline-legend-item">
+            <span className="inline-legend-mark decision-rejected">✕</span>
+            Rejected
+          </span>
+          <span className="inline-legend-item">
+            <span className="inline-legend-mark decision-undecided">·</span>
+            Undecided
+          </span>
+          <span className="inline-legend-sep">|</span>
+          <span className="inline-legend-item">
+            <span className="inline-legend-old">Old</span>
+            →
+            <span className="inline-legend-new">New</span>
+          </span>
+        </div>
+        <InlineTokenView
+          pair={pair}
+          changes={changes}
+          decisions={decisions}
+          activeChangeId={activeChangeId}
+          selectableChangeIds={selectableChangeIds}
+          onSelectChange={onSelectChange}
+        />
+      </div>
+    );
+  }
+
+  if (mode === "stacked") {
+    return (
+      <div className="diff-stacked">
+        {pair.alignmentScore < 0.35 && <p className="warn">Low confidence paragraph alignment.</p>}
+        <div className="diff-side diff-stacked-row">
+          <h3>Original</h3>
+          <TokenView
+            paragraph={pair.sourceParagraph}
+            side="source"
+            changes={changes}
+            decisions={decisions}
+            activeChangeId={activeChangeId}
+            selectableChangeIds={selectableChangeIds}
+            onSelectChange={onSelectChange}
+          />
+        </div>
+        <div className="diff-side diff-stacked-row">
+          <h3>Fixed</h3>
+          <TokenView
+            paragraph={pair.fixedParagraph}
+            side="fixed"
+            changes={changes}
+            decisions={decisions}
+            activeChangeId={activeChangeId}
+            selectableChangeIds={selectableChangeIds}
+            onSelectChange={onSelectChange}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="diff-columns">
+      <div className="diff-side">
+        <h3>Original</h3>
+        {pair.alignmentScore < 0.35 && <p className="warn">Low confidence paragraph alignment.</p>}
+        <TokenView
+          paragraph={pair.sourceParagraph}
+          side="source"
+          changes={changes}
+          decisions={decisions}
+          activeChangeId={activeChangeId}
+          selectableChangeIds={selectableChangeIds}
+          onSelectChange={onSelectChange}
+        />
+      </div>
+      <div className="diff-side">
+        <h3>Fixed</h3>
+        <TokenView
+          paragraph={pair.fixedParagraph}
+          side="fixed"
+          changes={changes}
+          decisions={decisions}
+          activeChangeId={activeChangeId}
+          selectableChangeIds={selectableChangeIds}
+          onSelectChange={onSelectChange}
+        />
+      </div>
+    </div>
+  );
+}
+
+interface InlineTokenViewProps {
+  pair: ParagraphPair;
+  changes: Change[];
+  decisions: Record<string, Decision>;
+  activeChangeId: string;
+  selectableChangeIds: Set<string>;
+  onSelectChange: (changeId: string) => void;
+}
+
+function InlineTokenView({
+  pair,
+  changes,
+  decisions,
+  activeChangeId,
+  selectableChangeIds,
+  onSelectChange,
+}: InlineTokenViewProps) {
+  const sourceTokens = tokenizeWithOffsets(pair.sourceParagraph).tokens;
+  const fixedTokens = tokenizeWithOffsets(pair.fixedParagraph).tokens;
+  const ordered = [...changes].sort((a, b) => {
+    const startDiff = a.sourceSpan.start - b.sourceSpan.start;
+    if (startDiff !== 0) {
+      return startDiff;
+    }
+    const sourceLenDiff = (a.sourceSpan.end - a.sourceSpan.start) - (b.sourceSpan.end - b.sourceSpan.start);
+    if (sourceLenDiff !== 0) {
+      return sourceLenDiff;
+    }
+    return a.fixedSpan.start - b.fixedSpan.start;
+  });
+
+  const nodes: ReactNode[] = [];
+  let nodeIndex = 0;
+  let sourceCursor = 0;
+
+  const pushUnchanged = (from: number, to: number) => {
+    if (to <= from) {
+      return;
+    }
+    nodes.push(
+      <span key={`inline-unchanged-${nodeIndex}`} className="inline-unchanged">
+        {sourceTokens.slice(from, to).join("")}
+      </span>,
+    );
+    nodeIndex += 1;
+  };
+
+  ordered.forEach((change) => {
+    const changeStart = Math.max(sourceCursor, change.sourceSpan.start);
+    const changeEnd = Math.max(changeStart, change.sourceSpan.end);
+    pushUnchanged(sourceCursor, changeStart);
+
+    const sourceSlice = sourceTokens.slice(changeStart, changeEnd).join("");
+    const fixedSlice = fixedTokens.slice(change.fixedSpan.start, change.fixedSpan.end).join("");
+    const decision = decisions[change.changeId];
+    const groupClass = [
+      "inline-change-group",
+      change.type,
+      decisionClass(decision),
+      change.changeId === activeChangeId ? "active-token" : "",
+      selectableChangeIds.has(change.changeId) ? "clickable-token" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const handleSelect = selectableChangeIds.has(change.changeId) ? () => onSelectChange(change.changeId) : undefined;
+
+    nodes.push(
+      <span key={`inline-group-${nodeIndex}`} className={groupClass} onClick={handleSelect}>
+        <span className="inline-decision-pill" title={decision} aria-label={decision}>
+          {decisionMark(decision)}
+        </span>
+        <span className="inline-old-token">{sourceSlice || "∅"}</span>
+        <span className="inline-connector">→</span>
+        <span className="inline-new-token">{fixedSlice || "∅"}</span>
+      </span>,
+    );
+    nodeIndex += 1;
+
+    sourceCursor = changeEnd;
+  });
+
+  pushUnchanged(sourceCursor, sourceTokens.length);
+
+  return <p className="token-view inline-merge-view">{nodes}</p>;
 }
 
 function TokenView({
