@@ -20,6 +20,8 @@
   --diff-border: #d5dde8;
   --replace: #a56f00;
   --move: #0d7a99;
+  --insert: #1f8f53;
+  --delete: #b23a3a;
   --accepted: #d5f5de;
   --rejected: #f5d8d8;
   --undecided: #f9f1ce;
@@ -46,6 +48,8 @@
     --diff-border: #3f526e;
     --replace: #e0b14d;
     --move: #74c2db;
+    --insert: #77d69b;
+    --delete: #ff8a8a;
     --accepted: #215335;
     --rejected: #5a2a2a;
     --undecided: #5a4f1e;
@@ -459,10 +463,8 @@ button:disabled {
 }
 
 .inline-new-token {
-  text-decoration-line: underline;
-  text-underline-offset: 0.16em;
-  text-decoration-thickness: 2px;
-  text-decoration-color: color-mix(in srgb, var(--move) 70%, var(--text) 30%);
+  text-decoration: none;
+  font-weight: 600;
 }
 
 .whitespace-mark {
@@ -560,11 +562,18 @@ button:disabled {
 }
 
 .insert {
-  text-decoration: underline;
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--insert);
 }
 
 .delete {
   text-decoration: line-through;
+  color: var(--delete);
+}
+
+.delete.decision-rejected {
+  text-decoration: none;
 }
 
 .replace {
@@ -572,6 +581,7 @@ button:disabled {
   text-decoration-color: var(--replace);
   text-decoration-thickness: 2px;
   text-underline-offset: 0.16em;
+  color: var(--replace);
 }
 
 .move {
@@ -580,6 +590,27 @@ button:disabled {
   text-decoration-style: dotted;
   text-decoration-thickness: 2px;
   text-underline-offset: 0.16em;
+  color: var(--move);
+}
+
+.inline-change-group.insert .inline-old-token,
+.inline-change-group.insert .inline-new-token {
+  color: var(--insert);
+}
+
+.inline-change-group.delete .inline-old-token,
+.inline-change-group.delete .inline-new-token {
+  color: var(--delete);
+}
+
+.inline-change-group.replace .inline-old-token,
+.inline-change-group.replace .inline-new-token {
+  color: var(--replace);
+}
+
+.inline-change-group.move .inline-old-token,
+.inline-change-group.move .inline-new-token {
+  color: var(--move);
 }
 
 .decision-accepted {
@@ -635,6 +666,22 @@ button:disabled {
   text-transform: uppercase;
   font-size: 0.75rem;
   color: var(--text-soft);
+}
+
+.change-kind.kind-insert {
+  color: var(--insert);
+}
+
+.change-kind.kind-delete {
+  color: var(--delete);
+}
+
+.change-kind.kind-replace {
+  color: var(--replace);
+}
+
+.change-kind.kind-move {
+  color: var(--move);
 }
 
 .change-text {

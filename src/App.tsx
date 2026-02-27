@@ -802,7 +802,7 @@ function App() {
                     className={`${decisionClass(decision)} ${activeChange?.changeId === change.changeId ? "active-row" : ""}`}
                     onClick={() => setCurrentChangeIndexWithOrigin(index, "change-list")}
                   >
-                    <span className="change-kind">{change.type}</span>
+                    <span className={`change-kind kind-${change.type}`}>{change.type}</span>
                     <span className="change-text">
                       {renderDiffTokenValue(change.sourceText)} {"->"} {renderDiffTokenValue(change.fixedText)}
                     </span>
@@ -889,7 +889,7 @@ function App() {
                       className={`${decisionClass(decision)} ${activeChange?.changeId === change.changeId ? "active-row" : ""}`}
                       onClick={() => setCurrentChangeIndexWithOrigin(index, "change-list")}
                     >
-                      <span className="change-kind" title={change.type} aria-label={change.type}>
+                      <span className={`change-kind kind-${change.type}`} title={change.type} aria-label={change.type}>
                         {changeTypeMark(change.type)}
                       </span>
                       <span className="change-text">
