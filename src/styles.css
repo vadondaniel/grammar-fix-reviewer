@@ -163,6 +163,50 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  color: var(--text-soft);
+  user-select: none;
+}
+
+.checkbox-row input[type="checkbox"] {
+  appearance: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--button-border);
+  background: color-mix(in srgb, var(--panel-bg) 80%, var(--text-soft) 20%);
+  position: relative;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.checkbox-row input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 140ms ease;
+}
+
+.checkbox-row input[type="checkbox"]:checked {
+  background: #2d8b57;
+  border-color: #2d8b57;
+}
+
+.checkbox-row input[type="checkbox"]:checked::after {
+  transform: translateX(14px);
+}
+
+.checkbox-row input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.switch-row {
+  white-space: nowrap;
 }
 
 .error-text {
@@ -443,57 +487,6 @@ button:disabled {
   display: flex;
   justify-content: flex-end;
   margin-bottom: 0.45rem;
-}
-
-.focus-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.8rem;
-  color: var(--text-soft);
-  user-select: none;
-}
-
-.focus-switch input {
-  appearance: none;
-  width: 34px;
-  height: 20px;
-  border-radius: 999px;
-  border: 1px solid var(--button-border);
-  background: color-mix(in srgb, var(--panel-bg) 80%, var(--text-soft) 20%);
-  position: relative;
-  cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-
-.focus-switch input::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 140ms ease;
-}
-
-.focus-switch input:checked {
-  background: #2d8b57;
-  border-color: #2d8b57;
-}
-
-.focus-switch input:checked::after {
-  transform: translateX(14px);
-}
-
-.focus-switch input:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.focus-switch-label {
-  white-space: nowrap;
 }
 
 .focus-change-list {

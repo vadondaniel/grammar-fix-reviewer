@@ -830,14 +830,14 @@ function App() {
                 <div className="panel-header-count">{visibleChanges.length}</div>
               </div>
               <div className="focus-list-toolbar">
-                <label className="focus-switch" title="Show whitespace-only changes">
+                <label className="checkbox-row switch-row compact-checkbox" title="Show whitespace-only changes">
                   <input
                     type="checkbox"
                     checked={showWhitespaceChanges}
                     onChange={(event) => setShowWhitespaceChanges(event.target.checked)}
                     disabled={isBusy}
                   />
-                  <span className="focus-switch-label">Whitespace-only</span>
+                  <span>Whitespace-only</span>
                 </label>
               </div>
               <ul ref={changeListRef} className="change-list focus-change-list">
