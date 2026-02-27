@@ -74,19 +74,26 @@ function changeTypeMark(type: Change["type"]): string {
   return type.charAt(0).toUpperCase();
 }
 
-function renderInlineTokenValue(value: string): ReactNode {
+function toVisibleWhitespace(value: string): string {
+  return value
+    .replace(/ /g, "␠")
+    .replace(/\t/g, "⇥")
+    .replace(/\r/g, "␍")
+    .replace(/\n/g, "↵\n");
+}
+
+function renderDiffTokenValue(value: string): ReactNode {
   if (value.length === 0) {
     return "∅";
   }
   if (!isWhitespaceOnly(value)) {
     return value;
   }
-  const visibleWhitespace = value
-    .replace(/ /g, "␠")
-    .replace(/\t/g, "⇥")
-    .replace(/\r/g, "␍")
-    .replace(/\n/g, "↵\n");
-  return <span className="inline-whitespace-mark">{visibleWhitespace}</span>;
+  return <span className="whitespace-mark">{toVisibleWhitespace(value)}</span>;
+}
+
+function renderInlineTokenValue(value: string): ReactNode {
+  return renderDiffTokenValue(value);
 }
 
 function countDecisions(changes: Change[], decisions: Record<string, Decision>): {
@@ -797,7 +804,7 @@ function App() {
                   >
                     <span className="change-kind">{change.type}</span>
                     <span className="change-text">
-                      {change.sourceText || "∅"} {"->"} {change.fixedText || "∅"}
+                      {renderDiffTokenValue(change.sourceText)} {"->"} {renderDiffTokenValue(change.fixedText)}
                     </span>
                     <span className="decision-word">{decision}</span>
                   </li>
@@ -886,7 +893,7 @@ function App() {
                         {changeTypeMark(change.type)}
                       </span>
                       <span className="change-text">
-                        {change.sourceText || "∅"} {"->"} {change.fixedText || "∅"}
+                        {renderDiffTokenValue(change.sourceText)} {"->"} {renderDiffTokenValue(change.fixedText)}
                       </span>
                       <span className="decision-mark" title={decision} aria-label={decision}>
                         {decisionMark(decision)}
@@ -1293,7 +1300,11 @@ function TokenView({
             className={classes.join(" ")}
             onClick={nextChangeId ? () => onSelectChange(nextChangeId) : undefined}
           >
-            {token}
+            {tokenClasses[index]?.length > 0 && isWhitespaceOnly(token) ? (
+              <span className="whitespace-mark">{toVisibleWhitespace(token)}</span>
+            ) : (
+              token
+            )}
           </span>
         );
       })}
