@@ -290,7 +290,10 @@ button:disabled {
 }
 
 .replace {
-  border-bottom: 2px solid var(--replace);
+  text-decoration-line: underline;
+  text-decoration-color: var(--replace);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.16em;
 }
 
 .decision-accepted {
@@ -306,8 +309,8 @@ button:disabled {
 }
 
 .active-token {
-  outline: 2px solid var(--active);
-  outline-offset: 1px;
+  background: color-mix(in srgb, var(--active) 28%, transparent);
+  border-radius: 2px;
 }
 
 .change-list {
