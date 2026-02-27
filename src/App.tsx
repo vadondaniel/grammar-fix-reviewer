@@ -75,21 +75,75 @@ function changeTypeMark(type: Change["type"]): string {
 }
 
 function toVisibleWhitespace(value: string): string {
-  return value
-    .replace(/ /g, "␠")
-    .replace(/\t/g, "⇥")
-    .replace(/\r/g, "␍")
-    .replace(/\n/g, "↵\n");
+  let visible = "";
+  for (const char of value) {
+    if (char === " ") {
+      visible += "␠";
+      continue;
+    }
+    if (char === "\t") {
+      visible += "⇥";
+      continue;
+    }
+    if (char === "\r") {
+      visible += "␍";
+      continue;
+    }
+    if (char === "\n") {
+      visible += "↵\n";
+      continue;
+    }
+    if (char === "\u00A0") {
+      visible += "[NBSP]";
+      continue;
+    }
+    if (char === "\u202F") {
+      visible += "[NNBSP]";
+      continue;
+    }
+    if (char === "\u2011") {
+      visible += "[NBHY]";
+      continue;
+    }
+    if (char === "\u00AD") {
+      visible += "[SHY]";
+      continue;
+    }
+    if (char === "\u200B") {
+      visible += "[ZWSP]";
+      continue;
+    }
+    if (char === "\u200C") {
+      visible += "[ZWNJ]";
+      continue;
+    }
+    if (char === "\u200D") {
+      visible += "[ZWJ]";
+      continue;
+    }
+    if (char === "\u2060") {
+      visible += "[WJ]";
+      continue;
+    }
+    if (char === "\uFEFF") {
+      visible += "[BOM]";
+      continue;
+    }
+    visible += char;
+  }
+  return visible;
 }
 
 function renderDiffTokenValue(value: string): ReactNode {
   if (value.length === 0) {
     return "∅";
   }
-  if (!isWhitespaceOnly(value)) {
+  const forceHint = isWhitespaceOnly(value);
+  const visible = toVisibleWhitespace(value);
+  if (!forceHint && visible === value) {
     return value;
   }
-  return <span className="whitespace-mark">{toVisibleWhitespace(value)}</span>;
+  return <span className="whitespace-mark">{visible}</span>;
 }
 
 function renderInlineTokenValue(value: string): ReactNode {
@@ -1300,7 +1354,7 @@ function TokenView({
             className={classes.join(" ")}
             onClick={nextChangeId ? () => onSelectChange(nextChangeId) : undefined}
           >
-            {tokenClasses[index]?.length > 0 && isWhitespaceOnly(token) ? (
+            {tokenClasses[index]?.length > 0 && toVisibleWhitespace(token) !== token ? (
               <span className="whitespace-mark">{toVisibleWhitespace(token)}</span>
             ) : (
               token
