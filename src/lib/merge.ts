@@ -74,15 +74,24 @@ export function buildMergedOutput(session: ReviewSession, options?: BuildMergedO
     changesByPairId.set(change.pairId, bucket);
   });
 
-  const mergedParagraphs = session.paragraphPairs.map((pair) => {
+  const mergedParagraphs: string[] = [];
+  const pairOutputIndexes: Array<number | null> = [];
+  session.paragraphPairs.forEach((pair) => {
     const pairChanges = changesByPairId.get(pair.pairId) ?? [];
-    return applyAcceptedChanges(pair.sourceParagraph, pair.fixedParagraph, pairChanges, session.decisions);
+    const mergedParagraph = applyAcceptedChanges(pair.sourceParagraph, pair.fixedParagraph, pairChanges, session.decisions);
+    if (mergedParagraph.trim().length === 0) {
+      pairOutputIndexes.push(null);
+      return;
+    }
+    pairOutputIndexes.push(mergedParagraphs.length);
+    mergedParagraphs.push(mergedParagraph);
   });
 
   const mergedText = mergedParagraphs.join("\n\n");
   return {
     text: options?.smartQuotes ? normalizeQuotesToCurly(mergedText) : mergedText,
     paragraphTexts: mergedParagraphs,
+    pairOutputIndexes,
     acceptedCount,
     rejectedCount,
     undecidedCount,

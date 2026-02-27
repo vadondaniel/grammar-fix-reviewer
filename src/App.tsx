@@ -2,7 +2,7 @@ import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { buildMergedOutput } from "./lib/merge";
 import { loadPersistedState, savePersistedState } from "./lib/persistence";
-import { isWhitespaceOnly, normalizeQuotesToCurly, shouldEnableSmartQuotes, splitParagraphs, tokenizeWithOffsets } from "./lib/text";
+import { isWhitespaceOnly, normalizeQuotesToCurly, shouldEnableSmartQuotes, tokenizeWithOffsets } from "./lib/text";
 import { useReviewStore } from "./store/sessionStore";
 import type { Change, Decision, ParagraphPair, ReviewSession } from "./types";
 import "./styles.css";
@@ -444,15 +444,14 @@ function App() {
   }, [rawMergedOutput, smartQuotesOutput]);
 
   const mergedPreviewParagraphs = useMemo(() => {
-    if (!mergedOutput) {
+    if (!rawMergedOutput) {
       return [];
     }
-    const paragraphs = splitParagraphs(mergedOutput.text);
-    if (paragraphs.length > 0) {
-      return paragraphs;
+    if (smartQuotesOutput) {
+      return rawMergedOutput.paragraphTexts.map((paragraph) => normalizeQuotesToCurly(paragraph));
     }
-    return [mergedOutput.text];
-  }, [mergedOutput]);
+    return rawMergedOutput.paragraphTexts;
+  }, [rawMergedOutput, smartQuotesOutput]);
 
   const activePair = useMemo(() => {
     if (!session || !activeChange) {
@@ -462,11 +461,16 @@ function App() {
   }, [session, activeChange]);
 
   const activeOutputParagraphIndex = useMemo(() => {
-    if (!session || !activePair) {
+    if (!session || !activePair || !mergedOutput) {
       return -1;
     }
-    return session.paragraphPairs.findIndex((pair) => pair.pairId === activePair.pairId);
-  }, [session, activePair]);
+    const pairIndex = session.paragraphPairs.findIndex((pair) => pair.pairId === activePair.pairId);
+    if (pairIndex < 0) {
+      return -1;
+    }
+    const mapped = mergedOutput.pairOutputIndexes[pairIndex];
+    return typeof mapped === "number" ? mapped : -1;
+  }, [session, activePair, mergedOutput]);
 
   const changesByPairId = useMemo(() => {
     const grouped = new Map<string, Change[]>();

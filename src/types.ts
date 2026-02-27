@@ -39,6 +39,7 @@ export interface ReviewSession {
 export interface MergedOutput {
   text: string;
   paragraphTexts: string[];
+  pairOutputIndexes: Array<number | null>;
   acceptedCount: number;
   rejectedCount: number;
   undecidedCount: number;
