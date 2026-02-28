@@ -150,7 +150,16 @@ function renderDiffTokenValue(value: string): ReactNode {
 }
 
 function renderInlineTokenValue(value: string): ReactNode {
-  return renderDiffTokenValue(value);
+  if (value.length === 0) {
+    return "∅";
+  }
+  const shouldShowWhitespaceHint =
+    isWhitespaceOnly(value) ||
+    /[\t\r\n\u00A0\u202F\u2011\u00AD\u200B\u200C\u200D\u2060\uFEFF]/.test(value);
+  if (!shouldShowWhitespaceHint) {
+    return value;
+  }
+  return <span className="whitespace-mark">{toVisibleWhitespace(value)}</span>;
 }
 
 function countDecisions(changes: Change[], decisions: Record<string, Decision>): {
@@ -1978,39 +1987,47 @@ function TokenView({
   hideOuterHtml,
 }: TokenViewProps) {
   const tokenized = tokenizeWithOffsets(paragraph);
-  const tokenClasses: string[][] = tokenized.tokens.map(() => []);
   const tokenChangeIds: string[][] = tokenized.tokens.map(() => []);
   const hiddenOuterMask = hideOuterHtml
     ? buildHiddenOuterTokenMask(paragraph, tokenized.offsets)
     : tokenized.tokens.map(() => false);
+  const changeById = new Map(changes.map((change) => [change.changeId, change]));
 
   changes.forEach((change) => {
     const span = side === "source" ? change.sourceSpan : change.fixedSpan;
-    const decision = decisions[change.changeId];
     for (let i = span.start; i < span.end; i += 1) {
-      tokenClasses[i]?.push(change.type, decisionClass(decision));
       tokenChangeIds[i]?.push(change.changeId);
-      if (change.changeId === activeChangeId) {
-        tokenClasses[i]?.push("active-token");
-      }
     }
   });
 
   return (
     <p className="token-view">
       {tokenized.tokens.map((token, index) => {
-        const isHiddenOuter = hideOuterHtml && hiddenOuterMask[index] && (tokenClasses[index]?.length ?? 0) === 0;
+        const coveringIds = tokenChangeIds[index] ?? [];
+        const isHiddenOuter = hideOuterHtml && hiddenOuterMask[index] && coveringIds.length === 0;
         if (isHiddenOuter) {
           return null;
         }
 
-        const selectableIds = tokenChangeIds[index]?.filter((changeId) => selectableChangeIds.has(changeId)) ?? [];
+        const selectableIds = coveringIds.filter((changeId) => selectableChangeIds.has(changeId));
+        const activeCovered = coveringIds.includes(activeChangeId);
+        const primaryChangeId = activeCovered ? activeChangeId : selectableIds[0] ?? coveringIds[0] ?? null;
         const nextChangeId =
           selectableIds.find((changeId) => changeId !== activeChangeId) ??
           selectableIds[0] ??
           null;
 
-        const classes = [...tokenClasses[index]];
+        const classes: string[] = [];
+        if (primaryChangeId) {
+          const primaryChange = changeById.get(primaryChangeId);
+          if (primaryChange) {
+            const primaryDecision = decisions[primaryChangeId] ?? "undecided";
+            classes.push(primaryChange.type, decisionClass(primaryDecision));
+          }
+        }
+        if (activeCovered) {
+          classes.push("active-token");
+        }
         if (nextChangeId) {
           classes.push("clickable-token");
         }
@@ -2021,7 +2038,7 @@ function TokenView({
             className={classes.join(" ")}
             onClick={nextChangeId ? () => onSelectChange(nextChangeId) : undefined}
           >
-            {tokenClasses[index]?.length > 0 && toVisibleWhitespace(token) !== token ? (
+            {coveringIds.length > 0 && toVisibleWhitespace(token) !== token ? (
               <span className="whitespace-mark">{toVisibleWhitespace(token)}</span>
             ) : (
               token
