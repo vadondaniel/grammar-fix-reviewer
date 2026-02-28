@@ -71,16 +71,29 @@ async function runOllamaPrompt(settings: LlmSettings, prompt: string, signal?: A
     throw new Error("Ollama model is required.");
   }
 
-  const response = await fetch(`${baseUrl}/api/generate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      prompt,
-      stream: false,
-    }),
-    signal,
-  });
+  const requestGenerate = async (disableThinking: boolean): Promise<Response> =>
+    fetch(`${baseUrl}/api/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        prompt,
+        stream: false,
+        ...(disableThinking ? { think: false } : {}),
+      }),
+      signal,
+    });
+
+  let response = await requestGenerate(settings.ollamaDisableThinking);
+  if (!response.ok && settings.ollamaDisableThinking) {
+    const firstBodyText = await response.text();
+    const shouldRetryWithoutThink = response.status === 400 && /think/i.test(firstBodyText);
+    if (shouldRetryWithoutThink) {
+      response = await requestGenerate(false);
+    } else {
+      throw new Error(`Ollama request failed (${response.status}): ${firstBodyText || response.statusText}`);
+    }
+  }
 
   if (!response.ok) {
     const bodyText = await response.text();

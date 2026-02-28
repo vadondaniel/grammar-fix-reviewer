@@ -264,6 +264,7 @@ const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
   },
   ollamaBaseUrl: "http://localhost:11434",
   ollamaModel: "gemma3",
+  ollamaDisableThinking: false,
   chunkTargetChars: 300,
   contextWindowChunks: 1,
   requestConcurrency: 1,
@@ -1614,6 +1615,20 @@ function App() {
                         </option>
                       ))}
                     </select>
+                  </label>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={llmSettings.ollamaDisableThinking}
+                      onChange={(event) =>
+                        setLlmSettings((previous) => ({
+                          ...previous,
+                          ollamaDisableThinking: event.target.checked,
+                        }))
+                      }
+                      disabled={isBusy}
+                    />
+                    Disable thinking (if supported)
                   </label>
                   <div className="llm-field llm-inline-actions">
                     <span>Connection</span>

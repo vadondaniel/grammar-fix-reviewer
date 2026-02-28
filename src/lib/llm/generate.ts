@@ -36,6 +36,7 @@ export function createDefaultLlmSettings(): LlmSettings {
     },
     ollamaBaseUrl: "http://localhost:11434",
     ollamaModel: "gemma3",
+    ollamaDisableThinking: false,
     chunkTargetChars: 300,
     contextWindowChunks: 1,
     requestConcurrency: 1,
@@ -77,6 +78,7 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
     },
     ollamaBaseUrl: candidate.ollamaBaseUrl ?? defaults.ollamaBaseUrl,
     ollamaModel: candidate.ollamaModel ?? defaults.ollamaModel,
+    ollamaDisableThinking: candidate.ollamaDisableThinking ?? defaults.ollamaDisableThinking,
     chunkTargetChars:
       typeof candidate.chunkTargetChars === "number" && Number.isFinite(candidate.chunkTargetChars)
         ? candidate.chunkTargetChars

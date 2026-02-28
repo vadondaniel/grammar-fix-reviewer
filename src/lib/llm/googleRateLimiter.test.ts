@@ -14,6 +14,7 @@ function createSettings(overrides?: Partial<LlmSettings["googleRateLimits"]>): L
     },
     ollamaBaseUrl: "http://localhost:11434",
     ollamaModel: "gemma3",
+    ollamaDisableThinking: false,
     chunkTargetChars: 300,
     contextWindowChunks: 1,
     requestConcurrency: 1,

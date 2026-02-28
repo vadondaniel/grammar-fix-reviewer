@@ -78,6 +78,7 @@ export interface LlmSettings {
   };
   ollamaBaseUrl: string;
   ollamaModel: string;
+  ollamaDisableThinking: boolean;
   chunkTargetChars: number;
   contextWindowChunks: number;
   requestConcurrency: number;
