@@ -120,6 +120,16 @@ function assertNotAborted(signal?: AbortSignal): void {
   }
 }
 
+function isAbortError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (error.name === "AbortError") {
+    return true;
+  }
+  return /aborted|cancelled/i.test(error.message);
+}
+
 export async function generateFixedTextFromLlm(
   args: GenerateFixedTextFromLlmArgs,
   dependencies: GenerateDependencies = {},
@@ -170,6 +180,7 @@ export async function generateFixedTextFromLlm(
     }
 
     while (attempt <= maxAttempts) {
+      assertNotAborted(args.signal);
       const status = attempt === 1 ? "chunk-running" : "chunk-retry";
       emit(args.onProgress, {
         status,
@@ -251,6 +262,9 @@ export async function generateFixedTextFromLlm(
         chunkOutput = outputWithShell;
         break;
       } catch (error) {
+        if (args.signal?.aborted || isAbortError(error)) {
+          throw new Error("Generation cancelled.");
+        }
         if (attempt < maxAttempts) {
           const message = error instanceof Error ? error.message : "Unknown request error.";
           retryReason = `Request failed: ${message}`;
@@ -290,6 +304,7 @@ export async function generateFixedTextFromLlm(
       if (firstFatalError) {
         return;
       }
+      assertNotAborted(args.signal);
       const chunkIndex = takeNextChunkIndex();
       if (chunkIndex === null) {
         return;
@@ -308,8 +323,16 @@ export async function generateFixedTextFromLlm(
 
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-  if (firstFatalError) {
-    throw firstFatalError;
+  if (firstFatalError !== null) {
+    const fatalError = firstFatalError as Error;
+    emit(args.onProgress, {
+      status: "failed",
+      chunkIndex: Math.max(0, chunks.length),
+      totalChunks: chunks.length,
+      attempt: 1,
+      message: fatalError.message || "Generation failed.",
+    });
+    throw fatalError;
   }
 
   for (let i = 0; i < outputs.length; i += 1) {

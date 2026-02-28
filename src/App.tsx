@@ -303,7 +303,9 @@ function App() {
     warnings: [],
     failedChunks: [],
   });
+  const [isLlmGenerating, setIsLlmGenerating] = useState(false);
   const [llmClockMs, setLlmClockMs] = useState(() => Date.now());
+  const llmAbortControllerRef = useRef<AbortController | null>(null);
   const llmRunningChunksRef = useRef<Set<number>>(new Set());
   const llmCompletedChunksRef = useRef<Set<number>>(new Set());
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -806,6 +808,19 @@ function App() {
     return llmSettings.ollamaBaseUrl.trim().length > 0 && llmSettings.ollamaModel.trim().length > 0;
   }, [llmSettings]);
 
+  const cancelLlmGeneration = useCallback(() => {
+    const controller = llmAbortControllerRef.current;
+    if (!controller) {
+      return;
+    }
+    controller.abort();
+    setBusyLabel("Cancelling generation...");
+    setLlmRunState((previous) => ({
+      ...previous,
+      status: "Cancelling generation...",
+    }));
+  }, []);
+
   const runLlmGeneration = async () => {
     if (!sourceInput.trim()) {
       setInputError("Original text is required for LLM generation.");
@@ -829,14 +844,18 @@ function App() {
     setLlmClockMs(Date.now());
     llmRunningChunksRef.current.clear();
     llmCompletedChunksRef.current.clear();
+    const controller = new AbortController();
+    llmAbortControllerRef.current = controller;
 
     try {
       setIsBusy(true);
+      setIsLlmGenerating(true);
       setBusyLabel("Generating fixed text...");
       const result = await generateFixedTextFromLlm({
         sourceText: sourceInput,
         settings: llmSettings,
         onProgress: onLlmProgress,
+        signal: controller.signal,
       });
       setFixedInput(result.text);
       setLlmRunState((previous) => ({
@@ -847,13 +866,20 @@ function App() {
       }));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown generation error.";
+      const isCancelled = controller.signal.aborted || /cancelled/i.test(message);
       setLlmRunState((previous) => ({
         ...previous,
-        status: `Generation failed: ${message}`,
+        status: isCancelled ? "Generation cancelled." : `Generation failed: ${message}`,
+        runningChunks: 0,
       }));
-      setInputError(`LLM generation failed: ${message}`);
+      llmRunningChunksRef.current.clear();
+      if (!isCancelled) {
+        setInputError(`LLM generation failed: ${message}`);
+      }
     } finally {
+      llmAbortControllerRef.current = null;
       setBusyLabel("");
+      setIsLlmGenerating(false);
       setIsBusy(false);
     }
   };
@@ -1794,6 +1820,11 @@ function App() {
               <button type="button" onClick={() => void runLlmGeneration()} disabled={isBusy || !canRunLlm}>
                 Generate Fixed Text
               </button>
+              {isLlmGenerating && (
+                <button type="button" onClick={cancelLlmGeneration}>
+                  Cancel generation
+                </button>
+              )}
               {!canRunLlm && <span className="error-text">Complete provider credentials to run.</span>}
             </div>
 

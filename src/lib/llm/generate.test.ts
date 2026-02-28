@@ -167,4 +167,40 @@ describe("generateFixedTextFromLlm", () => {
     expect(maxInFlight).toBeGreaterThan(1);
     expect(result.text).toBe(source);
   });
+
+  it("cancels generation when signal is aborted", async () => {
+    const source = `${"a".repeat(80)}.\n\n${"b".repeat(80)}.`;
+    const statuses: string[] = [];
+    const controller = new AbortController();
+
+    const promise = generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings: createSettings(),
+        signal: controller.signal,
+        onProgress: (progress) => statuses.push(progress.status),
+      },
+      {
+        runPrompt: async (_settings, _prompt, signal) => {
+          await new Promise((resolve, reject) => {
+            const timeoutId = setTimeout(resolve, 60);
+            signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timeoutId);
+                reject(new Error("Aborted by user"));
+              },
+              { once: true },
+            );
+          });
+          return "unreachable";
+        },
+      },
+    );
+
+    setTimeout(() => controller.abort(), 10);
+
+    await expect(promise).rejects.toThrow("Generation cancelled.");
+    expect(statuses).toContain("failed");
+  });
 });
