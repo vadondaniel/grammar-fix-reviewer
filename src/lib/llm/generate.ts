@@ -193,10 +193,13 @@ export async function generateFixedTextFromLlm(
             : `Retrying chunk ${chunkNumber}/${chunks.length}...`,
       });
 
+      const useContext = attempt === 1;
       const prompt = buildChunkPrompt({
         chunk: {
           ...chunk,
           mainText: modelMainChunk,
+          contextBefore: useContext ? chunk.contextBefore : "",
+          contextAfter: useContext ? chunk.contextAfter : "",
         },
         settings,
         retryReason,

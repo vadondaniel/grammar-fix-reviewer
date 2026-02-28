@@ -203,4 +203,33 @@ describe("generateFixedTextFromLlm", () => {
     await expect(promise).rejects.toThrow("Generation cancelled.");
     expect(statuses).toContain("failed");
   });
+
+  it("drops context blocks on retry attempts to reduce context bleed", async () => {
+    const source = `${"a".repeat(80)}.\n\n${"b".repeat(80)}.`;
+    const prompts: string[] = [];
+    let calls = 0;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings: createSettings(),
+      },
+      {
+        runPrompt: async (_settings, prompt) => {
+          calls += 1;
+          prompts.push(prompt);
+          const mainMatch = /MAIN_CHUNK:\n([\s\S]*?)\n\nCONTEXT_AFTER:/.exec(prompt);
+          const mainChunk = (mainMatch?.[1] ?? "").trim();
+          if (calls === 1) {
+            return "CONTEXT_AFTER:\nInjected context";
+          }
+          return mainChunk;
+        },
+      },
+    );
+
+    expect(result.text).toBe(source);
+    expect(prompts[0]).not.toContain("CONTEXT_AFTER:\n[none]");
+    expect(prompts[1]).toContain("CONTEXT_AFTER:\n[none]");
+  });
 });
