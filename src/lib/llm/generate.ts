@@ -1,6 +1,7 @@
-import type { LlmProgress, LlmSettings } from "../../types";
+import type { LlmFailedChunk, LlmProgress, LlmSettings } from "../../types";
 import { buildLlmChunks } from "./chunking";
 import { validateHtmlStructure } from "./htmlGuard";
+import { extractOuterHtmlShell, reapplyOuterHtmlShell } from "./htmlShell";
 import { validateLlmOutput, type OutputValidationResult } from "./outputGuard";
 import { buildChunkPrompt } from "./prompt";
 import { GOOGLE_DEFAULT_MODEL, runProviderPrompt } from "./providers";
@@ -20,6 +21,7 @@ interface GenerateDependencies {
 export interface GenerateFixedTextResult {
   text: string;
   warnings: string[];
+  failedChunks: LlmFailedChunk[];
 }
 
 export function createDefaultLlmSettings(): LlmSettings {
@@ -36,6 +38,7 @@ export function createDefaultLlmSettings(): LlmSettings {
     ollamaModel: "gemma3",
     chunkTargetChars: 300,
     requestConcurrency: 1,
+    maxChunkRetries: 3,
     instructions: {
       enableSpelling: false,
       spellingMode: "american",
@@ -81,6 +84,10 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
       typeof candidate.requestConcurrency === "number" && Number.isFinite(candidate.requestConcurrency)
         ? Math.max(1, Math.floor(candidate.requestConcurrency))
         : defaults.requestConcurrency,
+    maxChunkRetries:
+      typeof candidate.maxChunkRetries === "number" && Number.isFinite(candidate.maxChunkRetries)
+        ? Math.max(0, Math.min(8, Math.floor(candidate.maxChunkRetries)))
+        : defaults.maxChunkRetries,
     instructions: {
       enableSpelling: candidate.instructions?.enableSpelling ?? defaults.instructions.enableSpelling,
       spellingMode: candidate.instructions?.spellingMode === "british" ? "british" : "american",
@@ -120,14 +127,16 @@ export async function generateFixedTextFromLlm(
   const settings = normalizeLlmSettings(args.settings);
   const chunks = buildLlmChunks(args.sourceText, settings.chunkTargetChars);
   if (chunks.length === 0) {
-    return { text: args.sourceText, warnings: [] };
+    return { text: args.sourceText, warnings: [], failedChunks: [] };
   }
 
   const runPrompt = dependencies.runPrompt ?? runProviderPrompt;
   const validateHtml = dependencies.validateHtml ?? validateHtmlStructure;
   const warnings: string[] = [];
+  const failedChunks: LlmFailedChunk[] = [];
   const outputs = new Array<string>(chunks.length);
   const workerCount = Math.min(chunks.length, Math.max(1, Math.floor(settings.requestConcurrency)));
+  const maxAttempts = Math.max(1, settings.maxChunkRetries + 1);
   let nextChunkIndex = 0;
   let firstFatalError: Error | null = null;
 
@@ -141,13 +150,26 @@ export async function generateFixedTextFromLlm(
 
   const processChunk = async (chunkIndex: number): Promise<string> => {
     const chunk = chunks[chunkIndex];
+    const shell = extractOuterHtmlShell(chunk.mainText);
+    const modelMainChunk = shell.inner;
     assertNotAborted(args.signal);
     const chunkNumber = chunk.index + 1;
     let attempt = 1;
     let retryReason: string | undefined;
     let chunkOutput: string | null = null;
 
-    while (attempt <= 2) {
+    if (modelMainChunk.trim().length === 0) {
+      emit(args.onProgress, {
+        status: "chunk-complete",
+        chunkIndex: chunkNumber,
+        totalChunks: chunks.length,
+        attempt: 1,
+        message: `Chunk ${chunkNumber}/${chunks.length} complete (no editable inner text).`,
+      });
+      return chunk.mainText;
+    }
+
+    while (attempt <= maxAttempts) {
       const status = attempt === 1 ? "chunk-running" : "chunk-retry";
       emit(args.onProgress, {
         status,
@@ -161,20 +183,29 @@ export async function generateFixedTextFromLlm(
       });
 
       const prompt = buildChunkPrompt({
-        chunk,
+        chunk: {
+          ...chunk,
+          mainText: modelMainChunk,
+        },
         settings,
         retryReason,
       });
 
       try {
         const providerOutput = await runPrompt(settings, prompt, args.signal);
-        const outputValidation = validateLlmOutput(chunk.mainText, providerOutput, settings.instructions.strictness);
+        const outputValidation = validateLlmOutput(modelMainChunk, providerOutput, settings.instructions.strictness);
         if (!outputValidation.ok) {
-          if (attempt === 1) {
+          if (attempt < maxAttempts) {
             retryReason = retryReasonText(outputValidation);
             attempt += 1;
             continue;
           }
+          failedChunks.push({
+            chunkIndex: chunkNumber,
+            reason: `Output validation failure: ${retryReasonText(outputValidation)}`,
+            sourceText: chunk.mainText,
+            lastCandidateText: providerOutput,
+          });
           chunkOutput = chunk.mainText;
           const warning = `Chunk ${chunkNumber}: kept original text after output validation failure (${retryReasonText(outputValidation)}).`;
           warnings.push(warning);
@@ -189,13 +220,20 @@ export async function generateFixedTextFromLlm(
           break;
         }
 
-        const htmlValidation = validateHtml(chunk.mainText, outputValidation.text);
+        const outputWithShell = reapplyOuterHtmlShell(shell, outputValidation.text);
+        const htmlValidation = validateHtml(chunk.mainText, outputWithShell);
         if (!htmlValidation.ok) {
-          if (attempt === 1) {
+          if (attempt < maxAttempts) {
             retryReason = htmlValidation.reason ?? "Output changed HTML structure.";
             attempt += 1;
             continue;
           }
+          failedChunks.push({
+            chunkIndex: chunkNumber,
+            reason: `HTML validation failure: ${htmlValidation.reason ?? "Output changed HTML structure."}`,
+            sourceText: chunk.mainText,
+            lastCandidateText: outputWithShell,
+          });
           chunkOutput = chunk.mainText;
           const warning = `Chunk ${chunkNumber}: kept original text after HTML validation failure.`;
           warnings.push(warning);
@@ -210,17 +248,17 @@ export async function generateFixedTextFromLlm(
           break;
         }
 
-        chunkOutput = outputValidation.text;
+        chunkOutput = outputWithShell;
         break;
       } catch (error) {
-        if (attempt === 1) {
+        if (attempt < maxAttempts) {
           const message = error instanceof Error ? error.message : "Unknown request error.";
           retryReason = `Request failed: ${message}`;
           attempt += 1;
           continue;
         }
         const message = error instanceof Error ? error.message : "Unknown request error.";
-        throw new Error(`Chunk ${chunkNumber} failed after retry: ${message}`);
+        throw new Error(`Chunk ${chunkNumber} failed after ${settings.maxChunkRetries} retr${settings.maxChunkRetries === 1 ? "y" : "ies"}: ${message}`);
       }
     }
 
@@ -289,5 +327,5 @@ export async function generateFixedTextFromLlm(
     message: "Generation completed.",
   });
 
-  return { text, warnings };
+  return { text, warnings, failedChunks };
 }

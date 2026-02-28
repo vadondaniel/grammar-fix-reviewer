@@ -80,7 +80,15 @@ export interface LlmSettings {
   ollamaModel: string;
   chunkTargetChars: number;
   requestConcurrency: number;
+  maxChunkRetries: number;
   instructions: LlmInstructionFlags;
+}
+
+export interface LlmFailedChunk {
+  chunkIndex: number;
+  reason: string;
+  sourceText: string;
+  lastCandidateText?: string;
 }
 
 export type LlmProgressStatus =

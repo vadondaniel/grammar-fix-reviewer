@@ -16,6 +16,7 @@ function createSettings(): LlmSettings {
     ollamaModel: "gemma3",
     chunkTargetChars: 120,
     requestConcurrency: 1,
+    maxChunkRetries: 2,
     instructions: {
       enableSpelling: false,
       spellingMode: "american",
@@ -93,13 +94,11 @@ describe("generateFixedTextFromLlm", () => {
           },
         },
       ),
-    ).rejects.toThrow("failed after retry");
+    ).rejects.toThrow("failed after");
   });
 
   it("falls back to original chunk when html keeps failing validation", async () => {
-    const first = `<p>${"a".repeat(130)}</p>`;
-    const second = "<p>tail.</p>";
-    const source = `${first}\n\n${second}`;
+    const source = "<div><span>Alpha</span><span>Beta</span></div>";
     let calls = 0;
 
     const result = await generateFixedTextFromLlm(
@@ -110,16 +109,32 @@ describe("generateFixedTextFromLlm", () => {
       {
         runPrompt: async () => {
           calls += 1;
-          if (calls <= 2) {
-            return `<div>${"a".repeat(130)}</div>`;
-          }
-          return "<p>tail!</p>";
+          return "<span>Alpha</span><em>Beta</em>";
         },
       },
     );
 
+    expect(calls).toBe(3);
     expect(result.warnings.length).toBe(1);
-    expect(result.text).toBe(`${first}\n\n<p>tail!</p>`);
+    expect(result.text).toBe(source);
+  });
+
+  it("keeps outer html shell stable while allowing inner edits", async () => {
+    const source = "<div class=\"info-box\"><p>It are fine.</p></div>";
+    const settings = createSettings();
+    settings.chunkTargetChars = 500;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings,
+      },
+      {
+        runPrompt: async () => "It is fine.",
+      },
+    );
+
+    expect(result.text).toBe("<div class=\"info-box\"><p>It is fine.</p></div>");
   });
 
   it("supports concurrent chunk processing while preserving output order", async () => {

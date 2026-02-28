@@ -6,7 +6,7 @@ import { buildMergedOutput } from "./lib/merge";
 import { loadPersistedState, savePersistedState } from "./lib/persistence";
 import { isWhitespaceOnly, normalizeQuotesToCurly, shouldEnableSmartQuotes, tokenizeWithOffsets } from "./lib/text";
 import { useReviewStore } from "./store/sessionStore";
-import type { Change, Decision, LlmProgress, LlmSettings, ParagraphPair, ReviewSession } from "./types";
+import type { Change, Decision, LlmFailedChunk, LlmProgress, LlmSettings, ParagraphPair, ReviewSession } from "./types";
 import "./styles.css";
 
 type SessionWorkerRequest =
@@ -208,9 +208,11 @@ function findFirstUndecidedIndex(changes: Change[], decisions: Record<string, De
 
 interface LlmRunState {
   status: string;
-  chunkIndex: number;
   totalChunks: number;
+  completedChunks: number;
+  runningChunks: number;
   warnings: string[];
+  failedChunks: LlmFailedChunk[];
 }
 
 const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
@@ -226,6 +228,7 @@ const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
   ollamaModel: "gemma3",
   chunkTargetChars: 300,
   requestConcurrency: 1,
+  maxChunkRetries: 3,
   instructions: {
     enableSpelling: false,
     spellingMode: "american",
@@ -254,10 +257,14 @@ function App() {
   const [ollamaProbeStatus, setOllamaProbeStatus] = useState("");
   const [llmRunState, setLlmRunState] = useState<LlmRunState>({
     status: "",
-    chunkIndex: 0,
     totalChunks: 0,
+    completedChunks: 0,
+    runningChunks: 0,
     warnings: [],
+    failedChunks: [],
   });
+  const llmRunningChunksRef = useRef<Set<number>>(new Set());
+  const llmCompletedChunksRef = useRef<Set<number>>(new Set());
   const importInputRef = useRef<HTMLInputElement>(null);
   const changeListRef = useRef<HTMLUListElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
@@ -616,16 +623,40 @@ function App() {
   };
 
   const onLlmProgress = useCallback((progress: LlmProgress) => {
+    const running = llmRunningChunksRef.current;
+    const completed = llmCompletedChunksRef.current;
+
+    if (progress.status === "started") {
+      running.clear();
+      completed.clear();
+    } else if (progress.status === "chunk-running" || progress.status === "chunk-retry") {
+      running.add(progress.chunkIndex);
+    } else if (progress.status === "chunk-complete" || progress.status === "chunk-warning") {
+      running.delete(progress.chunkIndex);
+      completed.add(progress.chunkIndex);
+    } else if (progress.status === "completed" || progress.status === "failed") {
+      running.clear();
+    }
+
     setLlmRunState((previous) => {
       const warnings =
         progress.warning && !previous.warnings.includes(progress.warning)
           ? [...previous.warnings, progress.warning]
           : previous.warnings;
+      const completedChunks = completed.size;
+      const totalChunks = progress.totalChunks || previous.totalChunks;
+      const runningChunks = running.size;
+      const statusMessage =
+        progress.status === "started" || progress.status === "completed" || progress.status === "failed"
+          ? progress.message
+          : "";
       return {
-        status: progress.message,
-        chunkIndex: progress.chunkIndex,
-        totalChunks: progress.totalChunks,
+        status: statusMessage,
+        totalChunks,
+        completedChunks,
+        runningChunks,
         warnings,
+        failedChunks: previous.failedChunks,
       };
     });
   }, []);
@@ -650,10 +681,14 @@ function App() {
     setInputError("");
     setLlmRunState({
       status: "Preparing generation...",
-      chunkIndex: 0,
       totalChunks: 0,
+      completedChunks: 0,
+      runningChunks: 0,
       warnings: [],
+      failedChunks: [],
     });
+    llmRunningChunksRef.current.clear();
+    llmCompletedChunksRef.current.clear();
 
     try {
       setIsBusy(true);
@@ -668,6 +703,7 @@ function App() {
         ...previous,
         status: "Generation complete. Fixed text updated.",
         warnings: [...previous.warnings, ...result.warnings.filter((entry) => !previous.warnings.includes(entry))],
+        failedChunks: result.failedChunks,
       }));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown generation error.";
@@ -1442,6 +1478,25 @@ function App() {
                 />
               </label>
 
+              <label className="llm-field llm-field-narrow">
+                <span>Retries per chunk</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={8}
+                  value={llmSettings.maxChunkRetries}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      maxChunkRetries: Number.isFinite(Number(event.target.value))
+                        ? Math.max(0, Math.min(8, Number(event.target.value)))
+                        : previous.maxChunkRetries,
+                    }))
+                  }
+                  disabled={isBusy}
+                />
+              </label>
+
               <label className="llm-field">
                 <span>Grammar strictness</span>
                 <select
@@ -1585,16 +1640,43 @@ function App() {
             <div className="llm-progress">
               {llmRunState.totalChunks > 0 && (
                 <span>
-                  Chunk {Math.min(llmRunState.chunkIndex, llmRunState.totalChunks)} / {llmRunState.totalChunks}
+                  Processed {llmRunState.completedChunks} / {llmRunState.totalChunks} | Running{" "}
+                  {llmRunState.runningChunks}
                 </span>
               )}
-              <span>{llmRunState.status}</span>
+              {llmRunState.status && <span>{llmRunState.status}</span>}
               {llmRunState.warnings.length > 0 && (
                 <ul className="llm-warning-list">
                   {llmRunState.warnings.map((warning) => (
                     <li key={warning}>{warning}</li>
                   ))}
                 </ul>
+              )}
+              {llmRunState.failedChunks.length > 0 && (
+                <div className="llm-failed-chunks">
+                  <h3>Failed/Fallback Chunks</h3>
+                  {llmRunState.failedChunks.map((failed) => (
+                    <details key={`failed-chunk-${failed.chunkIndex}`} className="llm-failed-item">
+                      <summary>
+                        Chunk {failed.chunkIndex}: {failed.reason}
+                      </summary>
+                      <div className="llm-failed-content">
+                        <p>
+                          <strong>Original chunk</strong>
+                        </p>
+                        <pre>{failed.sourceText}</pre>
+                        {failed.lastCandidateText && (
+                          <>
+                            <p>
+                              <strong>Last candidate output</strong>
+                            </p>
+                            <pre>{failed.lastCandidateText}</pre>
+                          </>
+                        )}
+                      </div>
+                    </details>
+                  ))}
+                </div>
               )}
             </div>
           </section>

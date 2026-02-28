@@ -16,6 +16,7 @@ function createSettings(overrides?: Partial<LlmSettings["googleRateLimits"]>): L
     ollamaModel: "gemma3",
     chunkTargetChars: 300,
     requestConcurrency: 1,
+    maxChunkRetries: 2,
     instructions: {
       enableSpelling: false,
       spellingMode: "american",

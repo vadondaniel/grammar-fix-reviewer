@@ -28,4 +28,20 @@ describe("buildLlmChunks", () => {
     expect(chunks[1].contextBefore).toBe("A.");
     expect(chunks[1].contextAfter).toBe("C.");
   });
+
+  it("keeps structural boundary paragraphs in separate chunks", () => {
+    const source =
+      "<p>Before.</p>\n\n" +
+      "</div>\n\n" +
+      "<div class=\"info-box\">\n  <h4>Title</h4>\n\n" +
+      "<p>After.</p>";
+
+    const chunks = buildLlmChunks(source, 1000);
+    expect(chunks.length).toBeGreaterThanOrEqual(3);
+    expect(chunks.some((chunk) => chunk.mainText.includes("<h4>Title</h4>"))).toBe(true);
+    const mixed = chunks.find(
+      (chunk) => chunk.mainText.includes("<p>Before.</p>") && chunk.mainText.includes("<h4>Title</h4>"),
+    );
+    expect(mixed).toBeUndefined();
+  });
 });

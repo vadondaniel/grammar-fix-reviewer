@@ -9,6 +9,23 @@ export interface LlmChunk {
   contextAfter: string;
 }
 
+function isStructuralBoundaryParagraph(paragraph: string): boolean {
+  const trimmed = paragraph.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  if (/^<\/(div|section|article|aside|main|header|footer|nav)\b/i.test(trimmed)) {
+    return true;
+  }
+  if (/^<(div|section|article|aside|main|header|footer|nav)\b/i.test(trimmed)) {
+    return true;
+  }
+  if (/<h[1-6]\b/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 export function buildLlmChunks(sourceText: string, targetChars: number): LlmChunk[] {
   const paragraphs = splitParagraphs(sourceText);
   if (paragraphs.length === 0) {
@@ -36,6 +53,16 @@ export function buildLlmChunks(sourceText: string, targetChars: number): LlmChun
   };
 
   paragraphs.forEach((paragraph, paragraphIndex) => {
+    if (isStructuralBoundaryParagraph(paragraph)) {
+      flushCurrent();
+      grouped.push({
+        paragraphStart: paragraphIndex,
+        paragraphEnd: paragraphIndex,
+        mainText: paragraph,
+      });
+      return;
+    }
+
     if (currentParagraphs.length === 0) {
       currentParagraphs = [paragraph];
       currentStart = paragraphIndex;
