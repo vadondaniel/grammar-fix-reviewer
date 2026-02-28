@@ -314,6 +314,7 @@ function App() {
   const setShowWhitespaceChanges = useReviewStore((state) => state.setShowWhitespaceChanges);
   const setAllUndecidedTo = useReviewStore((state) => state.setAllUndecidedTo);
   const selectionOriginRef = useRef<SelectionOrigin>("default");
+  const whitespaceToggleAnchorChangeIdRef = useRef<string | null>(null);
   const isFocusModeActive = Boolean(session && focusMode);
 
   const setCurrentChangeIndexWithOrigin = useCallback(
@@ -493,6 +494,14 @@ function App() {
 
   const visibleChangeIdSet = useMemo(() => new Set(visibleChanges.map((change) => change.changeId)), [visibleChanges]);
 
+  const toggleWhitespaceChanges = useCallback(
+    (nextValue: boolean) => {
+      whitespaceToggleAnchorChangeIdRef.current = activeChange?.changeId ?? null;
+      setShowWhitespaceChanges(nextValue);
+    },
+    [activeChange, setShowWhitespaceChanges],
+  );
+
   useEffect(() => {
     if (!activeChange || !changeListRef.current) {
       return;
@@ -513,6 +522,51 @@ function App() {
       setCurrentChangeIndexWithOrigin(visibleChanges.length - 1);
     }
   }, [currentChangeIndex, setCurrentChangeIndexWithOrigin, visibleChanges.length]);
+
+  useEffect(() => {
+    const anchorChangeId = whitespaceToggleAnchorChangeIdRef.current;
+    if (!anchorChangeId) {
+      return;
+    }
+    whitespaceToggleAnchorChangeIdRef.current = null;
+
+    if (visibleChanges.length === 0) {
+      setCurrentChangeIndexWithOrigin(0);
+      return;
+    }
+
+    const anchoredVisibleIndex = visibleChangeIndexById.get(anchorChangeId);
+    if (anchoredVisibleIndex !== undefined) {
+      setCurrentChangeIndexWithOrigin(anchoredVisibleIndex);
+      return;
+    }
+
+    if (!session) {
+      return;
+    }
+
+    const allChangeIds = session.changes.map((change) => change.changeId);
+    const anchorAllIndex = allChangeIds.indexOf(anchorChangeId);
+    if (anchorAllIndex < 0) {
+      return;
+    }
+
+    for (let i = anchorAllIndex + 1; i < allChangeIds.length; i += 1) {
+      const nextVisibleIndex = visibleChangeIndexById.get(allChangeIds[i]);
+      if (nextVisibleIndex !== undefined) {
+        setCurrentChangeIndexWithOrigin(nextVisibleIndex);
+        return;
+      }
+    }
+
+    for (let i = anchorAllIndex - 1; i >= 0; i -= 1) {
+      const previousVisibleIndex = visibleChangeIndexById.get(allChangeIds[i]);
+      if (previousVisibleIndex !== undefined) {
+        setCurrentChangeIndexWithOrigin(previousVisibleIndex);
+        return;
+      }
+    }
+  }, [session, setCurrentChangeIndexWithOrigin, visibleChangeIndexById, visibleChanges.length]);
 
   const deferredSession = useDeferredValue(session);
 
@@ -958,7 +1012,7 @@ function App() {
               <input
                 type="checkbox"
                 checked={showWhitespaceChanges}
-                onChange={(event) => setShowWhitespaceChanges(event.target.checked)}
+                onChange={(event) => toggleWhitespaceChanges(event.target.checked)}
                 disabled={isBusy}
               />
               Show whitespace-only changes
@@ -1143,7 +1197,7 @@ function App() {
                   <input
                     type="checkbox"
                     checked={showWhitespaceChanges}
-                    onChange={(event) => setShowWhitespaceChanges(event.target.checked)}
+                    onChange={(event) => toggleWhitespaceChanges(event.target.checked)}
                     disabled={isBusy}
                   />
                   <span>Whitespace-only</span>
