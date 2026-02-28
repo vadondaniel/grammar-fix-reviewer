@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import type { LlmSettings } from "../../types";
+import { generateFixedTextFromLlm } from "./generate";
+
+function createSettings(): LlmSettings {
+  return {
+    provider: "google",
+    googleApiKey: "test-key",
+    googleModel: "gemma-3-27b-it",
+    ollamaBaseUrl: "http://localhost:11434",
+    ollamaModel: "gemma3",
+    chunkTargetChars: 120,
+    instructions: {
+      enableSpelling: false,
+      spellingMode: "american",
+      enablePunctuation: false,
+      punctuationMode: "typographical",
+      enableUnits: false,
+      unitsMode: "metric",
+      strictness: "medium",
+    },
+  };
+}
+
+describe("generateFixedTextFromLlm", () => {
+  it("processes chunks in order and emits progress", async () => {
+    const source = `${"a".repeat(80)}.\n\n${"b".repeat(80)}.`;
+    const statuses: string[] = [];
+    let callIndex = 0;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings: createSettings(),
+        onProgress: (progress) => statuses.push(progress.status),
+      },
+      {
+        runPrompt: async () => {
+          callIndex += 1;
+          return callIndex === 1 ? `${"a".repeat(80)}!` : `${"b".repeat(80)}!`;
+        },
+      },
+    );
+
+    expect(result.text).toBe(`${"a".repeat(80)}!\n\n${"b".repeat(80)}!`);
+    expect(statuses).toContain("started");
+    expect(statuses).toContain("chunk-complete");
+    expect(statuses[statuses.length - 1]).toBe("completed");
+  });
+
+  it("retries once for a failed chunk request before succeeding", async () => {
+    const source = `${"a".repeat(130)}.`;
+    let calls = 0;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings: createSettings(),
+      },
+      {
+        runPrompt: async () => {
+          calls += 1;
+          if (calls === 1) {
+            throw new Error("Temporary network issue");
+          }
+          return `${"a".repeat(130)}!`;
+        },
+      },
+    );
+
+    expect(calls).toBe(2);
+    expect(result.text).toBe(`${"a".repeat(130)}!`);
+  });
+
+  it("fails the run when a chunk keeps failing after retry", async () => {
+    const source = `${"a".repeat(130)}.`;
+
+    await expect(
+      generateFixedTextFromLlm(
+        {
+          sourceText: source,
+          settings: createSettings(),
+        },
+        {
+          runPrompt: async () => {
+            throw new Error("Permanent failure");
+          },
+        },
+      ),
+    ).rejects.toThrow("failed after retry");
+  });
+
+  it("falls back to original chunk when html keeps failing validation", async () => {
+    const first = `<p>${"a".repeat(130)}</p>`;
+    const second = "<p>tail.</p>";
+    const source = `${first}\n\n${second}`;
+    let calls = 0;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings: createSettings(),
+      },
+      {
+        runPrompt: async () => {
+          calls += 1;
+          if (calls <= 2) {
+            return `<div>${"a".repeat(130)}</div>`;
+          }
+          return "<p>tail!</p>";
+        },
+      },
+    );
+
+    expect(result.warnings.length).toBe(1);
+    expect(result.text).toBe(`${first}\n\n<p>tail!</p>`);
+  });
+});

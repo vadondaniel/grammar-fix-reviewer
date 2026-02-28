@@ -1,0 +1,69 @@
+import { splitParagraphs } from "../text";
+
+export interface LlmChunk {
+  index: number;
+  paragraphStart: number;
+  paragraphEnd: number;
+  mainText: string;
+  contextBefore: string;
+  contextAfter: string;
+}
+
+export function buildLlmChunks(sourceText: string, targetChars: number): LlmChunk[] {
+  const paragraphs = splitParagraphs(sourceText);
+  if (paragraphs.length === 0) {
+    return [];
+  }
+
+  const normalizedTarget = Math.max(1, Math.floor(targetChars));
+  const grouped: Array<{ paragraphStart: number; paragraphEnd: number; mainText: string }> = [];
+
+  let currentParagraphs: string[] = [];
+  let currentStart = 0;
+  let currentLength = 0;
+
+  const flushCurrent = () => {
+    if (currentParagraphs.length === 0) {
+      return;
+    }
+    grouped.push({
+      paragraphStart: currentStart,
+      paragraphEnd: currentStart + currentParagraphs.length - 1,
+      mainText: currentParagraphs.join("\n\n"),
+    });
+    currentParagraphs = [];
+    currentLength = 0;
+  };
+
+  paragraphs.forEach((paragraph, paragraphIndex) => {
+    if (currentParagraphs.length === 0) {
+      currentParagraphs = [paragraph];
+      currentStart = paragraphIndex;
+      currentLength = paragraph.length;
+      return;
+    }
+
+    const candidateLength = currentLength + 2 + paragraph.length;
+    if (currentLength < normalizedTarget && candidateLength <= normalizedTarget) {
+      currentParagraphs.push(paragraph);
+      currentLength = candidateLength;
+      return;
+    }
+
+    flushCurrent();
+    currentParagraphs = [paragraph];
+    currentStart = paragraphIndex;
+    currentLength = paragraph.length;
+  });
+
+  flushCurrent();
+
+  return grouped.map((entry, index) => ({
+    index,
+    paragraphStart: entry.paragraphStart,
+    paragraphEnd: entry.paragraphEnd,
+    mainText: entry.mainText,
+    contextBefore: index > 0 ? grouped[index - 1].mainText : "",
+    contextAfter: index < grouped.length - 1 ? grouped[index + 1].mainText : "",
+  }));
+}

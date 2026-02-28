@@ -105,6 +105,14 @@ body {
   font-size: 1rem;
 }
 
+.fixed-input-header {
+  margin-bottom: 0.45rem;
+}
+
+.fixed-input-header h2 {
+  margin: 0;
+}
+
 textarea {
   width: 100%;
   min-height: 220px;
@@ -856,6 +864,117 @@ button:disabled {
   display: none;
 }
 
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, #000 40%, transparent);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 1.2rem;
+  z-index: 80;
+  overflow: auto;
+}
+
+.modal-panel {
+  width: min(840px, 100%);
+  max-height: calc(100vh - 2.4rem);
+  overflow: auto;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  box-shadow: 0 12px 36px var(--panel-shadow);
+  padding: 0.9rem;
+}
+
+.llm-modal .panel-header {
+  margin-bottom: 0.8rem;
+}
+
+.llm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.llm-field {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--text-soft);
+  font-size: 0.9rem;
+}
+
+.llm-field span {
+  color: var(--text-soft);
+}
+
+.llm-field input,
+.llm-field select,
+.llm-options select {
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  padding: 0.42rem 0.5rem;
+  font-size: 0.9rem;
+  color: var(--text);
+  background: color-mix(in srgb, var(--panel-bg) 88%, transparent);
+}
+
+.llm-field-narrow {
+  max-width: 220px;
+}
+
+.llm-options {
+  grid-column: span 2;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--diff-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel-bg) 93%, transparent);
+}
+
+.llm-options select {
+  min-width: 170px;
+}
+
+.llm-inline-actions {
+  grid-column: span 2;
+}
+
+.llm-inline-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.llm-actions {
+  margin-top: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.llm-progress {
+  margin-top: 0.7rem;
+  padding: 0.5rem;
+  border: 1px solid var(--diff-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 0.35rem;
+  color: var(--text-soft);
+  background: color-mix(in srgb, var(--panel-bg) 95%, transparent);
+}
+
+.llm-warning-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--warn);
+}
+
 @media (max-width: 1400px) {
   .focus-layout {
     grid-template-columns: minmax(200px, 1fr) minmax(0, 4fr) minmax(260px, 2fr);
@@ -918,5 +1037,14 @@ button:disabled {
     bottom: 0.4rem;
     max-height: 42vh;
     overflow: auto;
+  }
+
+  .llm-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .llm-options,
+  .llm-inline-actions {
+    grid-column: span 1;
   }
 }

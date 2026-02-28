@@ -49,3 +49,48 @@ export interface TokenizedParagraph {
   tokens: string[];
   offsets: Array<{ start: number; end: number }>;
 }
+
+export type LlmProvider = "google" | "ollama";
+
+export type SpellingMode = "american" | "british";
+export type PunctuationMode = "typographical" | "ascii";
+export type UnitsMode = "metric" | "imperial";
+export type GrammarStrictness = "low" | "medium" | "high";
+
+export interface LlmInstructionFlags {
+  enableSpelling: boolean;
+  spellingMode: SpellingMode;
+  enablePunctuation: boolean;
+  punctuationMode: PunctuationMode;
+  enableUnits: boolean;
+  unitsMode: UnitsMode;
+  strictness: GrammarStrictness;
+}
+
+export interface LlmSettings {
+  provider: LlmProvider;
+  googleApiKey: string;
+  googleModel: string;
+  ollamaBaseUrl: string;
+  ollamaModel: string;
+  chunkTargetChars: number;
+  instructions: LlmInstructionFlags;
+}
+
+export type LlmProgressStatus =
+  | "started"
+  | "chunk-running"
+  | "chunk-retry"
+  | "chunk-warning"
+  | "chunk-complete"
+  | "completed"
+  | "failed";
+
+export interface LlmProgress {
+  status: LlmProgressStatus;
+  chunkIndex: number;
+  totalChunks: number;
+  attempt: number;
+  message: string;
+  warning?: string;
+}

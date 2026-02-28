@@ -1,0 +1,223 @@
+import type { LlmProgress, LlmSettings } from "../../types";
+import { buildLlmChunks } from "./chunking";
+import { validateHtmlStructure } from "./htmlGuard";
+import { validateLlmOutput, type OutputValidationResult } from "./outputGuard";
+import { buildChunkPrompt } from "./prompt";
+import { GOOGLE_DEFAULT_MODEL, runProviderPrompt } from "./providers";
+
+export interface GenerateFixedTextFromLlmArgs {
+  sourceText: string;
+  settings: LlmSettings;
+  onProgress?: (progress: LlmProgress) => void;
+  signal?: AbortSignal;
+}
+
+interface GenerateDependencies {
+  runPrompt?: typeof runProviderPrompt;
+  validateHtml?: typeof validateHtmlStructure;
+}
+
+export interface GenerateFixedTextResult {
+  text: string;
+  warnings: string[];
+}
+
+export function createDefaultLlmSettings(): LlmSettings {
+  return {
+    provider: "google",
+    googleApiKey: "",
+    googleModel: GOOGLE_DEFAULT_MODEL,
+    ollamaBaseUrl: "http://localhost:11434",
+    ollamaModel: "gemma3",
+    chunkTargetChars: 300,
+    instructions: {
+      enableSpelling: false,
+      spellingMode: "american",
+      enablePunctuation: false,
+      punctuationMode: "typographical",
+      enableUnits: false,
+      unitsMode: "metric",
+      strictness: "medium",
+    },
+  };
+}
+
+export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined | null): LlmSettings {
+  const defaults = createDefaultLlmSettings();
+  if (!candidate) {
+    return defaults;
+  }
+  return {
+    provider: candidate.provider === "ollama" ? "ollama" : "google",
+    googleApiKey: candidate.googleApiKey ?? defaults.googleApiKey,
+    googleModel: candidate.googleModel ?? defaults.googleModel,
+    ollamaBaseUrl: candidate.ollamaBaseUrl ?? defaults.ollamaBaseUrl,
+    ollamaModel: candidate.ollamaModel ?? defaults.ollamaModel,
+    chunkTargetChars:
+      typeof candidate.chunkTargetChars === "number" && Number.isFinite(candidate.chunkTargetChars)
+        ? candidate.chunkTargetChars
+        : defaults.chunkTargetChars,
+    instructions: {
+      enableSpelling: candidate.instructions?.enableSpelling ?? defaults.instructions.enableSpelling,
+      spellingMode: candidate.instructions?.spellingMode === "british" ? "british" : "american",
+      enablePunctuation: candidate.instructions?.enablePunctuation ?? defaults.instructions.enablePunctuation,
+      punctuationMode: candidate.instructions?.punctuationMode === "ascii" ? "ascii" : "typographical",
+      enableUnits: candidate.instructions?.enableUnits ?? defaults.instructions.enableUnits,
+      unitsMode: candidate.instructions?.unitsMode === "imperial" ? "imperial" : "metric",
+      strictness:
+        candidate.instructions?.strictness === "low" || candidate.instructions?.strictness === "high"
+          ? candidate.instructions.strictness
+          : "medium",
+    },
+  };
+}
+
+function emit(
+  onProgress: ((progress: LlmProgress) => void) | undefined,
+  progress: Omit<LlmProgress, "warning"> & { warning?: string },
+): void {
+  onProgress?.(progress);
+}
+
+function retryReasonText(result: OutputValidationResult): string {
+  return result.reason ?? "Response did not pass validation.";
+}
+
+function assertNotAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error("Generation cancelled.");
+  }
+}
+
+export async function generateFixedTextFromLlm(
+  args: GenerateFixedTextFromLlmArgs,
+  dependencies: GenerateDependencies = {},
+): Promise<GenerateFixedTextResult> {
+  const settings = normalizeLlmSettings(args.settings);
+  const chunks = buildLlmChunks(args.sourceText, settings.chunkTargetChars);
+  if (chunks.length === 0) {
+    return { text: args.sourceText, warnings: [] };
+  }
+
+  const runPrompt = dependencies.runPrompt ?? runProviderPrompt;
+  const validateHtml = dependencies.validateHtml ?? validateHtmlStructure;
+  const warnings: string[] = [];
+  const outputs: string[] = [];
+
+  emit(args.onProgress, {
+    status: "started",
+    chunkIndex: 0,
+    totalChunks: chunks.length,
+    attempt: 0,
+    message: `Starting generation for ${chunks.length} chunk(s).`,
+  });
+
+  for (const chunk of chunks) {
+    assertNotAborted(args.signal);
+    const chunkNumber = chunk.index + 1;
+    let attempt = 1;
+    let retryReason: string | undefined;
+    let chunkOutput: string | null = null;
+
+    while (attempt <= 2) {
+      const status = attempt === 1 ? "chunk-running" : "chunk-retry";
+      emit(args.onProgress, {
+        status,
+        chunkIndex: chunkNumber,
+        totalChunks: chunks.length,
+        attempt,
+        message:
+          attempt === 1
+            ? `Processing chunk ${chunkNumber}/${chunks.length}...`
+            : `Retrying chunk ${chunkNumber}/${chunks.length}...`,
+      });
+
+      const prompt = buildChunkPrompt({
+        chunk,
+        settings,
+        retryReason,
+      });
+
+      try {
+        const providerOutput = await runPrompt(settings, prompt, args.signal);
+        const outputValidation = validateLlmOutput(chunk.mainText, providerOutput, settings.instructions.strictness);
+        if (!outputValidation.ok) {
+          if (attempt === 1) {
+            retryReason = retryReasonText(outputValidation);
+            attempt += 1;
+            continue;
+          }
+          chunkOutput = chunk.mainText;
+          const warning = `Chunk ${chunkNumber}: kept original text after output validation failure (${retryReasonText(outputValidation)}).`;
+          warnings.push(warning);
+          emit(args.onProgress, {
+            status: "chunk-warning",
+            chunkIndex: chunkNumber,
+            totalChunks: chunks.length,
+            attempt,
+            message: warning,
+            warning,
+          });
+          break;
+        }
+
+        const htmlValidation = validateHtml(chunk.mainText, outputValidation.text);
+        if (!htmlValidation.ok) {
+          if (attempt === 1) {
+            retryReason = htmlValidation.reason ?? "Output changed HTML structure.";
+            attempt += 1;
+            continue;
+          }
+          chunkOutput = chunk.mainText;
+          const warning = `Chunk ${chunkNumber}: kept original text after HTML validation failure.`;
+          warnings.push(warning);
+          emit(args.onProgress, {
+            status: "chunk-warning",
+            chunkIndex: chunkNumber,
+            totalChunks: chunks.length,
+            attempt,
+            message: warning,
+            warning,
+          });
+          break;
+        }
+
+        chunkOutput = outputValidation.text;
+        break;
+      } catch (error) {
+        if (attempt === 1) {
+          const message = error instanceof Error ? error.message : "Unknown request error.";
+          retryReason = `Request failed: ${message}`;
+          attempt += 1;
+          continue;
+        }
+        const message = error instanceof Error ? error.message : "Unknown request error.";
+        throw new Error(`Chunk ${chunkNumber} failed after retry: ${message}`);
+      }
+    }
+
+    if (chunkOutput === null) {
+      throw new Error(`Chunk ${chunkNumber} did not produce output.`);
+    }
+
+    outputs.push(chunkOutput);
+    emit(args.onProgress, {
+      status: "chunk-complete",
+      chunkIndex: chunkNumber,
+      totalChunks: chunks.length,
+      attempt,
+      message: `Chunk ${chunkNumber}/${chunks.length} complete.`,
+    });
+  }
+
+  const text = outputs.join("\n\n");
+  emit(args.onProgress, {
+    status: "completed",
+    chunkIndex: chunks.length,
+    totalChunks: chunks.length,
+    attempt: 1,
+    message: "Generation completed.",
+  });
+
+  return { text, warnings };
+}

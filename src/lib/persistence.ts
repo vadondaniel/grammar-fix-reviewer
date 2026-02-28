@@ -1,5 +1,5 @@
 import { get, set } from "idb-keyval";
-import type { ReviewSession } from "../types";
+import type { LlmSettings, ReviewSession } from "../types";
 
 const STORAGE_KEY = "grammar-review-session-v1";
 
@@ -11,6 +11,7 @@ export interface PersistedState {
   skipDecidedOnAdvance?: boolean;
   focusMode?: boolean;
   diffViewMode?: "side-by-side" | "inline" | "stacked";
+  llmSettings?: LlmSettings;
 }
 
 export async function loadPersistedState(): Promise<PersistedState | null> {

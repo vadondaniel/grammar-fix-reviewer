@@ -1,10 +1,12 @@
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { generateFixedTextFromLlm, normalizeLlmSettings } from "./lib/llm/generate";
+import { GOOGLE_DEFAULT_MODEL, OLLAMA_MODELS, probeOllamaConnection } from "./lib/llm/providers";
 import { buildMergedOutput } from "./lib/merge";
 import { loadPersistedState, savePersistedState } from "./lib/persistence";
 import { isWhitespaceOnly, normalizeQuotesToCurly, shouldEnableSmartQuotes, tokenizeWithOffsets } from "./lib/text";
 import { useReviewStore } from "./store/sessionStore";
-import type { Change, Decision, ParagraphPair, ReviewSession } from "./types";
+import type { Change, Decision, LlmProgress, LlmSettings, ParagraphPair, ReviewSession } from "./types";
 import "./styles.css";
 
 type SessionWorkerRequest =
@@ -204,6 +206,31 @@ function findFirstUndecidedIndex(changes: Change[], decisions: Record<string, De
   return -1;
 }
 
+interface LlmRunState {
+  status: string;
+  chunkIndex: number;
+  totalChunks: number;
+  warnings: string[];
+}
+
+const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
+  provider: "google",
+  googleApiKey: "",
+  googleModel: GOOGLE_DEFAULT_MODEL,
+  ollamaBaseUrl: "http://localhost:11434",
+  ollamaModel: "gemma3",
+  chunkTargetChars: 300,
+  instructions: {
+    enableSpelling: false,
+    spellingMode: "american",
+    enablePunctuation: false,
+    punctuationMode: "typographical",
+    enableUnits: false,
+    unitsMode: "metric",
+    strictness: "medium",
+  },
+});
+
 function App() {
   const [sourceInput, setSourceInput] = useState("");
   const [fixedInput, setFixedInput] = useState("");
@@ -215,6 +242,16 @@ function App() {
   const [isBusy, setIsBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
   const [hydrated, setHydrated] = useState(false);
+  const [llmSettings, setLlmSettings] = useState<LlmSettings>(DEFAULT_LLM_SETTINGS);
+  const [isLlmModalOpen, setIsLlmModalOpen] = useState(false);
+  const [isOllamaProbeBusy, setIsOllamaProbeBusy] = useState(false);
+  const [ollamaProbeStatus, setOllamaProbeStatus] = useState("");
+  const [llmRunState, setLlmRunState] = useState<LlmRunState>({
+    status: "",
+    chunkIndex: 0,
+    totalChunks: 0,
+    warnings: [],
+  });
   const importInputRef = useRef<HTMLInputElement>(null);
   const changeListRef = useRef<HTMLUListElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
@@ -301,6 +338,9 @@ function App() {
           return;
         }
         if (persisted) {
+          if (persisted.llmSettings) {
+            setLlmSettings(normalizeLlmSettings(persisted.llmSettings));
+          }
           const hydratedSession = persisted.session
             ? await runSessionWorkerTask({ type: "rebuild", session: persisted.session })
             : null;
@@ -364,10 +404,21 @@ function App() {
         skipDecidedOnAdvance,
         focusMode,
         diffViewMode,
+        llmSettings,
       }).catch(() => undefined);
     }, 350);
     return () => window.clearTimeout(timeoutId);
-  }, [session, currentChangeIndex, showWhitespaceChanges, smartQuotesOutput, skipDecidedOnAdvance, focusMode, diffViewMode, hydrated]);
+  }, [
+    session,
+    currentChangeIndex,
+    showWhitespaceChanges,
+    smartQuotesOutput,
+    skipDecidedOnAdvance,
+    focusMode,
+    diffViewMode,
+    llmSettings,
+    hydrated,
+  ]);
 
   const visibleChanges = useMemo(() => {
     if (!session) {
@@ -558,6 +609,81 @@ function App() {
     }
   };
 
+  const onLlmProgress = useCallback((progress: LlmProgress) => {
+    setLlmRunState((previous) => {
+      const warnings =
+        progress.warning && !previous.warnings.includes(progress.warning)
+          ? [...previous.warnings, progress.warning]
+          : previous.warnings;
+      return {
+        status: progress.message,
+        chunkIndex: progress.chunkIndex,
+        totalChunks: progress.totalChunks,
+        warnings,
+      };
+    });
+  }, []);
+
+  const canRunLlm = useMemo(() => {
+    if (llmSettings.provider === "google") {
+      return llmSettings.googleApiKey.trim().length > 0 && llmSettings.googleModel.trim().length > 0;
+    }
+    return llmSettings.ollamaBaseUrl.trim().length > 0 && llmSettings.ollamaModel.trim().length > 0;
+  }, [llmSettings]);
+
+  const runLlmGeneration = async () => {
+    if (!sourceInput.trim()) {
+      setInputError("Original text is required for LLM generation.");
+      return;
+    }
+    if (!canRunLlm) {
+      setInputError("LLM provider settings are incomplete.");
+      return;
+    }
+
+    setInputError("");
+    setLlmRunState({
+      status: "Preparing generation...",
+      chunkIndex: 0,
+      totalChunks: 0,
+      warnings: [],
+    });
+
+    try {
+      setIsBusy(true);
+      setBusyLabel("Generating fixed text...");
+      const result = await generateFixedTextFromLlm({
+        sourceText: sourceInput,
+        settings: llmSettings,
+        onProgress: onLlmProgress,
+      });
+      setFixedInput(result.text);
+      setLlmRunState((previous) => ({
+        ...previous,
+        status: "Generation complete. Fixed text updated.",
+        warnings: [...previous.warnings, ...result.warnings.filter((entry) => !previous.warnings.includes(entry))],
+      }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown generation error.";
+      setLlmRunState((previous) => ({
+        ...previous,
+        status: `Generation failed: ${message}`,
+      }));
+      setInputError(`LLM generation failed: ${message}`);
+    } finally {
+      setBusyLabel("");
+      setIsBusy(false);
+    }
+  };
+
+  const probeOllama = async () => {
+    setIsOllamaProbeBusy(true);
+    setOllamaProbeStatus("Probing Ollama...");
+    const result = await probeOllamaConnection(llmSettings.ollamaBaseUrl);
+    setOllamaProbeStatus(result.message);
+    setIsOllamaProbeBusy(false);
+  };
+
   const handleDecision = (decision: Decision) => {
     if (!activeChange || !session || decision === "undecided") {
       return;
@@ -739,7 +865,12 @@ function App() {
               <textarea value={sourceInput} onChange={(event) => setSourceInput(event.target.value)} />
             </div>
             <div className="panel">
-              <h2>Fixed Text</h2>
+              <div className="panel-header-controls fixed-input-header">
+                <h2>Fixed Text</h2>
+                <button type="button" onClick={() => setIsLlmModalOpen(true)} disabled={isBusy}>
+                  Generate with AI
+                </button>
+              </div>
               <textarea value={fixedInput} onChange={(event) => setFixedInput(event.target.value)} />
             </div>
           </section>
@@ -1091,6 +1222,296 @@ function App() {
             {inputError && <span className="error-text">{inputError}</span>}
           </div>
         </>
+      )}
+
+      {isLlmModalOpen && !isFocusModeActive && (
+        <div className="modal-backdrop" role="presentation" onClick={() => !isBusy && setIsLlmModalOpen(false)}>
+          <section
+            className="modal-panel llm-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="LLM generation settings"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="panel-header">
+              <h2>LLM Fixed Text Settings</h2>
+              <button type="button" onClick={() => setIsLlmModalOpen(false)} disabled={isBusy}>
+                Close
+              </button>
+            </div>
+
+            <div className="llm-grid">
+              <label className="llm-field">
+                <span>Provider</span>
+                <select
+                  value={llmSettings.provider}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      provider: event.target.value === "ollama" ? "ollama" : "google",
+                    }))
+                  }
+                  disabled={isBusy}
+                >
+                  <option value="google">Google AI Studio</option>
+                  <option value="ollama">Ollama</option>
+                </select>
+              </label>
+
+              {llmSettings.provider === "google" ? (
+                <>
+                  <label className="llm-field">
+                    <span>Google API key</span>
+                    <input
+                      type="password"
+                      value={llmSettings.googleApiKey}
+                      onChange={(event) =>
+                        setLlmSettings((previous) => ({
+                          ...previous,
+                          googleApiKey: event.target.value,
+                        }))
+                      }
+                      placeholder="AIza..."
+                      disabled={isBusy}
+                    />
+                  </label>
+                  <label className="llm-field">
+                    <span>Google model</span>
+                    <input
+                      value={llmSettings.googleModel}
+                      onChange={(event) =>
+                        setLlmSettings((previous) => ({
+                          ...previous,
+                          googleModel: event.target.value,
+                        }))
+                      }
+                      disabled={isBusy}
+                    />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label className="llm-field">
+                    <span>Ollama base URL</span>
+                    <input
+                      value={llmSettings.ollamaBaseUrl}
+                      onChange={(event) =>
+                        setLlmSettings((previous) => ({
+                          ...previous,
+                          ollamaBaseUrl: event.target.value,
+                        }))
+                      }
+                      placeholder="http://localhost:11434"
+                      disabled={isBusy}
+                    />
+                  </label>
+                  <label className="llm-field">
+                    <span>Ollama model</span>
+                    <select
+                      value={llmSettings.ollamaModel}
+                      onChange={(event) =>
+                        setLlmSettings((previous) => ({
+                          ...previous,
+                          ollamaModel: event.target.value,
+                        }))
+                      }
+                      disabled={isBusy}
+                    >
+                      {OLLAMA_MODELS.map((model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="llm-field llm-inline-actions">
+                    <span>Connection</span>
+                    <div className="llm-inline-controls">
+                      <button type="button" onClick={() => void probeOllama()} disabled={isBusy || isOllamaProbeBusy}>
+                        {isOllamaProbeBusy ? "Probing..." : "Probe Ollama"}
+                      </button>
+                      <span className="busy-text">{ollamaProbeStatus}</span>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <label className="llm-field llm-field-narrow">
+                <span>Chunk target chars</span>
+                <input
+                  type="number"
+                  min={120}
+                  max={1200}
+                  value={llmSettings.chunkTargetChars}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      chunkTargetChars: Number.isFinite(Number(event.target.value))
+                        ? Math.max(120, Number(event.target.value))
+                        : previous.chunkTargetChars,
+                    }))
+                  }
+                  disabled={isBusy}
+                />
+              </label>
+
+              <label className="llm-field">
+                <span>Grammar strictness</span>
+                <select
+                  value={llmSettings.instructions.strictness}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      instructions: {
+                        ...previous.instructions,
+                        strictness:
+                          event.target.value === "low" || event.target.value === "high"
+                            ? event.target.value
+                            : "medium",
+                      },
+                    }))
+                  }
+                  disabled={isBusy}
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </label>
+
+              <div className="llm-options">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={llmSettings.instructions.enableSpelling}
+                    onChange={(event) =>
+                      setLlmSettings((previous) => ({
+                        ...previous,
+                        instructions: {
+                          ...previous.instructions,
+                          enableSpelling: event.target.checked,
+                        },
+                      }))
+                    }
+                    disabled={isBusy}
+                  />
+                  Spelling preference
+                </label>
+                <select
+                  value={llmSettings.instructions.spellingMode}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      instructions: {
+                        ...previous.instructions,
+                        spellingMode: event.target.value === "british" ? "british" : "american",
+                      },
+                    }))
+                  }
+                  disabled={isBusy || !llmSettings.instructions.enableSpelling}
+                >
+                  <option value="american">American</option>
+                  <option value="british">British</option>
+                </select>
+              </div>
+
+              <div className="llm-options">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={llmSettings.instructions.enablePunctuation}
+                    onChange={(event) =>
+                      setLlmSettings((previous) => ({
+                        ...previous,
+                        instructions: {
+                          ...previous.instructions,
+                          enablePunctuation: event.target.checked,
+                        },
+                      }))
+                    }
+                    disabled={isBusy}
+                  />
+                  Punctuation preference
+                </label>
+                <select
+                  value={llmSettings.instructions.punctuationMode}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      instructions: {
+                        ...previous.instructions,
+                        punctuationMode: event.target.value === "ascii" ? "ascii" : "typographical",
+                      },
+                    }))
+                  }
+                  disabled={isBusy || !llmSettings.instructions.enablePunctuation}
+                >
+                  <option value="typographical">Typographical</option>
+                  <option value="ascii">ASCII</option>
+                </select>
+              </div>
+
+              <div className="llm-options">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={llmSettings.instructions.enableUnits}
+                    onChange={(event) =>
+                      setLlmSettings((previous) => ({
+                        ...previous,
+                        instructions: {
+                          ...previous.instructions,
+                          enableUnits: event.target.checked,
+                        },
+                      }))
+                    }
+                    disabled={isBusy}
+                  />
+                  Units preference
+                </label>
+                <select
+                  value={llmSettings.instructions.unitsMode}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      instructions: {
+                        ...previous.instructions,
+                        unitsMode: event.target.value === "imperial" ? "imperial" : "metric",
+                      },
+                    }))
+                  }
+                  disabled={isBusy || !llmSettings.instructions.enableUnits}
+                >
+                  <option value="metric">Metric</option>
+                  <option value="imperial">Imperial</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="llm-actions">
+              <button type="button" onClick={() => void runLlmGeneration()} disabled={isBusy || !canRunLlm}>
+                Generate Fixed Text
+              </button>
+              {!canRunLlm && <span className="error-text">Complete provider credentials to run.</span>}
+            </div>
+
+            <div className="llm-progress">
+              {llmRunState.totalChunks > 0 && (
+                <span>
+                  Chunk {Math.min(llmRunState.chunkIndex, llmRunState.totalChunks)} / {llmRunState.totalChunks}
+                </span>
+              )}
+              <span>{llmRunState.status}</span>
+              {llmRunState.warnings.length > 0 && (
+                <ul className="llm-warning-list">
+                  {llmRunState.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        </div>
       )}
 
       <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={importSession} />

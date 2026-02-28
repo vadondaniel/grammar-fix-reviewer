@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import type { LlmSettings } from "../../types";
+import { buildChunkPrompt } from "./prompt";
+
+const baseSettings: LlmSettings = {
+  provider: "google",
+  googleApiKey: "test",
+  googleModel: "gemma-3-27b-it",
+  ollamaBaseUrl: "http://localhost:11434",
+  ollamaModel: "gemma3",
+  chunkTargetChars: 300,
+  instructions: {
+    enableSpelling: false,
+    spellingMode: "american",
+    enablePunctuation: false,
+    punctuationMode: "typographical",
+    enableUnits: false,
+    unitsMode: "metric",
+    strictness: "medium",
+  },
+};
+
+describe("buildChunkPrompt", () => {
+  it("includes core constraints and strictness instructions", () => {
+    const prompt = buildChunkPrompt({
+      chunk: {
+        index: 0,
+        paragraphStart: 0,
+        paragraphEnd: 0,
+        mainText: "<p>Main</p>",
+        contextBefore: "<p>Before</p>",
+        contextAfter: "<p>After</p>",
+      },
+      settings: baseSettings,
+    });
+
+    expect(prompt).toContain("Rewrite only MAIN_CHUNK.");
+    expect(prompt).toContain("Preserve HTML structure exactly");
+    expect(prompt).toContain("Strictness: MEDIUM.");
+  });
+
+  it("injects optional style instructions only when enabled", () => {
+    const withOptions: LlmSettings = {
+      ...baseSettings,
+      instructions: {
+        ...baseSettings.instructions,
+        enableSpelling: true,
+        spellingMode: "british",
+        enablePunctuation: true,
+        punctuationMode: "ascii",
+        enableUnits: true,
+        unitsMode: "imperial",
+      },
+    };
+
+    const prompt = buildChunkPrompt({
+      chunk: {
+        index: 0,
+        paragraphStart: 0,
+        paragraphEnd: 0,
+        mainText: "Main",
+        contextBefore: "",
+        contextAfter: "",
+      },
+      settings: withOptions,
+    });
+
+    expect(prompt).toContain("Use British spelling conventions.");
+    expect(prompt).toContain("Prefer ASCII punctuation.");
+    expect(prompt).toContain("Convert measurements to imperial units");
+  });
+});
