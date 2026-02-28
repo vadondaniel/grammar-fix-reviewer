@@ -1,6 +1,7 @@
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { generateFixedTextFromLlm, normalizeLlmSettings } from "./lib/llm/generate";
+import { extractOuterHtmlShell } from "./lib/llm/htmlShell";
 import { GOOGLE_DEFAULT_MODEL, OLLAMA_MODELS, probeOllamaConnection } from "./lib/llm/providers";
 import { buildMergedOutput } from "./lib/merge";
 import { loadPersistedState, savePersistedState } from "./lib/persistence";
@@ -206,6 +207,19 @@ function findFirstUndecidedIndex(changes: Change[], decisions: Record<string, De
   return -1;
 }
 
+function buildHiddenOuterTokenMask(
+  paragraph: string,
+  offsets: Array<{ start: number; end: number }>,
+): boolean[] {
+  const shell = extractOuterHtmlShell(paragraph);
+  if (shell.prefix.length === 0 && shell.suffix.length === 0) {
+    return offsets.map(() => false);
+  }
+  const prefixEnd = shell.prefix.length;
+  const suffixStart = paragraph.length - shell.suffix.length;
+  return offsets.map(({ start, end }) => end <= prefixEnd || start >= suffixStart);
+}
+
 interface LlmRunState {
   status: string;
   totalChunks: number;
@@ -248,6 +262,7 @@ function App() {
   const [skipDecidedOnAdvance, setSkipDecidedOnAdvance] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
   const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>("side-by-side");
+  const [hideOuterHtmlDiff, setHideOuterHtmlDiff] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
   const [hydrated, setHydrated] = useState(false);
@@ -363,6 +378,9 @@ function App() {
           setSession(hydratedSession);
           setCurrentChangeIndexWithOrigin(persisted.currentChangeIndex);
           setShowWhitespaceChanges(persisted.showWhitespaceChanges);
+          if (typeof persisted.hideOuterHtmlDiff === "boolean") {
+            setHideOuterHtmlDiff(persisted.hideOuterHtmlDiff);
+          }
           if (typeof persisted.skipDecidedOnAdvance === "boolean") {
             setSkipDecidedOnAdvance(persisted.skipDecidedOnAdvance);
           }
@@ -413,6 +431,7 @@ function App() {
         session,
         currentChangeIndex,
         showWhitespaceChanges,
+        hideOuterHtmlDiff,
         smartQuotesOutput,
         skipDecidedOnAdvance,
         focusMode,
@@ -425,6 +444,7 @@ function App() {
     session,
     currentChangeIndex,
     showWhitespaceChanges,
+    hideOuterHtmlDiff,
     smartQuotesOutput,
     skipDecidedOnAdvance,
     focusMode,
@@ -988,6 +1008,15 @@ function App() {
                   />
                   Skip decided on auto-advance
                 </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={hideOuterHtmlDiff}
+                    onChange={(event) => setHideOuterHtmlDiff(event.target.checked)}
+                    disabled={isBusy}
+                  />
+                  Hide outer HTML in diff
+                </label>
               </div>
               <div className="review-control-row">
                 <button className="btn-accept" onClick={() => handleDecision("accepted")} disabled={isBusy || !activeChange}>
@@ -1020,6 +1049,7 @@ function App() {
                 activeChangeId={activeChange?.changeId ?? ""}
                 selectableChangeIds={visibleChangeIdSet}
                 onSelectChange={selectVisibleChangeById}
+                hideOuterHtml={hideOuterHtmlDiff}
               />
             )}
 
@@ -1166,6 +1196,15 @@ function App() {
                     Stacked
                   </button>
                 </div>
+                <label className="checkbox-row compact-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={hideOuterHtmlDiff}
+                    onChange={(event) => setHideOuterHtmlDiff(event.target.checked)}
+                    disabled={isBusy}
+                  />
+                  Hide outer HTML
+                </label>
               </div>
               {activePair && (
                 <PairDiffView
@@ -1176,6 +1215,7 @@ function App() {
                   activeChangeId={activeChange?.changeId ?? ""}
                   selectableChangeIds={visibleChangeIdSet}
                   onSelectChange={selectVisibleChangeById}
+                  hideOuterHtml={hideOuterHtmlDiff}
                 />
               )}
             </section>
@@ -1696,6 +1736,7 @@ interface TokenViewProps {
   activeChangeId: string;
   selectableChangeIds: Set<string>;
   onSelectChange: (changeId: string) => void;
+  hideOuterHtml: boolean;
 }
 
 interface PairDiffViewProps {
@@ -1706,6 +1747,7 @@ interface PairDiffViewProps {
   activeChangeId: string;
   selectableChangeIds: Set<string>;
   onSelectChange: (changeId: string) => void;
+  hideOuterHtml: boolean;
 }
 
 function PairDiffView({
@@ -1716,6 +1758,7 @@ function PairDiffView({
   activeChangeId,
   selectableChangeIds,
   onSelectChange,
+  hideOuterHtml,
 }: PairDiffViewProps) {
   if (mode === "inline") {
     return (
@@ -1749,6 +1792,7 @@ function PairDiffView({
           activeChangeId={activeChangeId}
           selectableChangeIds={selectableChangeIds}
           onSelectChange={onSelectChange}
+          hideOuterHtml={hideOuterHtml}
         />
       </div>
     );
@@ -1768,6 +1812,7 @@ function PairDiffView({
             activeChangeId={activeChangeId}
             selectableChangeIds={selectableChangeIds}
             onSelectChange={onSelectChange}
+            hideOuterHtml={hideOuterHtml}
           />
         </div>
         <div className="diff-side diff-stacked-row">
@@ -1780,6 +1825,7 @@ function PairDiffView({
             activeChangeId={activeChangeId}
             selectableChangeIds={selectableChangeIds}
             onSelectChange={onSelectChange}
+            hideOuterHtml={hideOuterHtml}
           />
         </div>
       </div>
@@ -1799,6 +1845,7 @@ function PairDiffView({
           activeChangeId={activeChangeId}
           selectableChangeIds={selectableChangeIds}
           onSelectChange={onSelectChange}
+          hideOuterHtml={hideOuterHtml}
         />
       </div>
       <div className="diff-side">
@@ -1811,6 +1858,7 @@ function PairDiffView({
           activeChangeId={activeChangeId}
           selectableChangeIds={selectableChangeIds}
           onSelectChange={onSelectChange}
+          hideOuterHtml={hideOuterHtml}
         />
       </div>
     </div>
@@ -1824,6 +1872,7 @@ interface InlineTokenViewProps {
   activeChangeId: string;
   selectableChangeIds: Set<string>;
   onSelectChange: (changeId: string) => void;
+  hideOuterHtml: boolean;
 }
 
 function InlineTokenView({
@@ -1833,9 +1882,15 @@ function InlineTokenView({
   activeChangeId,
   selectableChangeIds,
   onSelectChange,
+  hideOuterHtml,
 }: InlineTokenViewProps) {
-  const sourceTokens = tokenizeWithOffsets(pair.sourceParagraph).tokens;
-  const fixedTokens = tokenizeWithOffsets(pair.fixedParagraph).tokens;
+  const sourceTokenized = tokenizeWithOffsets(pair.sourceParagraph);
+  const fixedTokenized = tokenizeWithOffsets(pair.fixedParagraph);
+  const sourceTokens = sourceTokenized.tokens;
+  const fixedTokens = fixedTokenized.tokens;
+  const sourceHiddenMask = hideOuterHtml
+    ? buildHiddenOuterTokenMask(pair.sourceParagraph, sourceTokenized.offsets)
+    : sourceTokens.map(() => false);
   const ordered = [...changes].sort((a, b) => {
     const startDiff = a.sourceSpan.start - b.sourceSpan.start;
     if (startDiff !== 0) {
@@ -1856,9 +1911,18 @@ function InlineTokenView({
     if (to <= from) {
       return;
     }
+    let unchangedText = "";
+    for (let i = from; i < to; i += 1) {
+      if (!sourceHiddenMask[i]) {
+        unchangedText += sourceTokens[i];
+      }
+    }
+    if (unchangedText.length === 0) {
+      return;
+    }
     nodes.push(
       <span key={`inline-unchanged-${nodeIndex}`} className="inline-unchanged">
-        {sourceTokens.slice(from, to).join("")}
+        {unchangedText}
       </span>,
     );
     nodeIndex += 1;
@@ -1911,10 +1975,14 @@ function TokenView({
   activeChangeId,
   selectableChangeIds,
   onSelectChange,
+  hideOuterHtml,
 }: TokenViewProps) {
   const tokenized = tokenizeWithOffsets(paragraph);
   const tokenClasses: string[][] = tokenized.tokens.map(() => []);
   const tokenChangeIds: string[][] = tokenized.tokens.map(() => []);
+  const hiddenOuterMask = hideOuterHtml
+    ? buildHiddenOuterTokenMask(paragraph, tokenized.offsets)
+    : tokenized.tokens.map(() => false);
 
   changes.forEach((change) => {
     const span = side === "source" ? change.sourceSpan : change.fixedSpan;
@@ -1931,6 +1999,11 @@ function TokenView({
   return (
     <p className="token-view">
       {tokenized.tokens.map((token, index) => {
+        const isHiddenOuter = hideOuterHtml && hiddenOuterMask[index] && (tokenClasses[index]?.length ?? 0) === 0;
+        if (isHiddenOuter) {
+          return null;
+        }
+
         const selectableIds = tokenChangeIds[index]?.filter((changeId) => selectableChangeIds.has(changeId)) ?? [];
         const nextChangeId =
           selectableIds.find((changeId) => changeId !== activeChangeId) ??

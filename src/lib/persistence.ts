@@ -7,6 +7,7 @@ export interface PersistedState {
   session: ReviewSession | null;
   currentChangeIndex: number;
   showWhitespaceChanges: boolean;
+  hideOuterHtmlDiff?: boolean;
   smartQuotesOutput?: boolean;
   skipDecidedOnAdvance?: boolean;
   focusMode?: boolean;
