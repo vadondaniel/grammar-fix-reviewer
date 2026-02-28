@@ -162,6 +162,20 @@ function renderInlineTokenValue(value: string): ReactNode {
   return <span className="whitespace-mark">{toVisibleWhitespace(value)}</span>;
 }
 
+function formatDurationShort(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainingSeconds = seconds % 60;
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${remainingSeconds}s`;
+  }
+  return `${remainingSeconds}s`;
+}
+
 function countDecisions(changes: Change[], decisions: Record<string, Decision>): {
   accepted: number;
   rejected: number;
@@ -234,6 +248,7 @@ interface LlmRunState {
   totalChunks: number;
   completedChunks: number;
   runningChunks: number;
+  startedAtMs: number | null;
   warnings: string[];
   failedChunks: LlmFailedChunk[];
 }
@@ -284,9 +299,11 @@ function App() {
     totalChunks: 0,
     completedChunks: 0,
     runningChunks: 0,
+    startedAtMs: null,
     warnings: [],
     failedChunks: [],
   });
+  const [llmClockMs, setLlmClockMs] = useState(() => Date.now());
   const llmRunningChunksRef = useRef<Set<number>>(new Set());
   const llmCompletedChunksRef = useRef<Set<number>>(new Set());
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -708,6 +725,8 @@ function App() {
   const onLlmProgress = useCallback((progress: LlmProgress) => {
     const running = llmRunningChunksRef.current;
     const completed = llmCompletedChunksRef.current;
+    const nowMs = Date.now();
+    setLlmClockMs(nowMs);
 
     if (progress.status === "started") {
       running.clear();
@@ -738,11 +757,47 @@ function App() {
         totalChunks,
         completedChunks,
         runningChunks,
+        startedAtMs: progress.status === "started" ? nowMs : previous.startedAtMs,
         warnings,
         failedChunks: previous.failedChunks,
       };
     });
   }, []);
+
+  useEffect(() => {
+    const shouldTick =
+      isBusy &&
+      llmRunState.totalChunks > 0 &&
+      llmRunState.completedChunks < llmRunState.totalChunks &&
+      llmRunState.startedAtMs !== null;
+    if (!shouldTick) {
+      return;
+    }
+    const intervalId = window.setInterval(() => {
+      setLlmClockMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [isBusy, llmRunState.completedChunks, llmRunState.startedAtMs, llmRunState.totalChunks]);
+
+  const llmEtaSeconds = useMemo(() => {
+    if (!llmRunState.startedAtMs || llmRunState.totalChunks <= 0 || llmRunState.completedChunks <= 0) {
+      return null;
+    }
+    if (llmRunState.completedChunks >= llmRunState.totalChunks) {
+      return 0;
+    }
+    const elapsedSeconds = Math.max(1, (llmClockMs - llmRunState.startedAtMs) / 1000);
+    const chunksPerSecond = llmRunState.completedChunks / elapsedSeconds;
+    if (!Number.isFinite(chunksPerSecond) || chunksPerSecond <= 0) {
+      return null;
+    }
+    return Math.ceil((llmRunState.totalChunks - llmRunState.completedChunks) / chunksPerSecond);
+  }, [
+    llmClockMs,
+    llmRunState.completedChunks,
+    llmRunState.startedAtMs,
+    llmRunState.totalChunks,
+  ]);
 
   const canRunLlm = useMemo(() => {
     if (llmSettings.provider === "google") {
@@ -767,9 +822,11 @@ function App() {
       totalChunks: 0,
       completedChunks: 0,
       runningChunks: 0,
+      startedAtMs: Date.now(),
       warnings: [],
       failedChunks: [],
     });
+    setLlmClockMs(Date.now());
     llmRunningChunksRef.current.clear();
     llmCompletedChunksRef.current.clear();
 
@@ -1745,6 +1802,12 @@ function App() {
                 <span>
                   Processed {llmRunState.completedChunks} / {llmRunState.totalChunks} | Running{" "}
                   {llmRunState.runningChunks}
+                </span>
+              )}
+              {llmRunState.totalChunks > 0 && llmRunState.completedChunks < llmRunState.totalChunks && (
+                <span>
+                  Estimated time left:{" "}
+                  {llmEtaSeconds === null ? "estimating..." : `~${formatDurationShort(llmEtaSeconds)}`}
                 </span>
               )}
               {llmRunState.status && <span>{llmRunState.status}</span>}
