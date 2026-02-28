@@ -8,28 +8,33 @@ interface BuildChunkPromptArgs {
 }
 
 function strictnessInstructions(strictness: GrammarStrictness): string {
+  const sharedLine = "Keep edits minimal and local for the selected strictness.";
+
   if (strictness === "low") {
     return [
       "Strictness: LOW.",
-      "Allowed edits: typo/spelling corrections, clear grammar agreement fixes, capitalization fixes, essential punctuation fixes.",
-      "Disallowed edits: readability rewrites, sentence merge/split behavior, style rewording.",
+      sharedLine,
+      "Only fix typos/spelling, clear grammar agreement, capitalization, and essential punctuation.",
+      "Keep sentence boundaries stable. No readability rewrites or style rewording.",
     ].join("\n");
   }
 
   if (strictness === "medium") {
     return [
       "Strictness: MEDIUM.",
-      "Allowed edits: all LOW edits plus local readability improvements (awkward local phrasing, article/preposition cleanup, punctuation flow).",
-      "Sentence boundary guidance: prefer punctuation-driven boundary adjustments and avoid major sentence restructuring.",
-      "Disallowed edits: full-sentence rewrites.",
+      sharedLine,
+      "Allow typo/spelling fixes, clear grammar fixes, capitalization fixes, and essential punctuation fixes.",
+      "Allow local readability cleanup (awkward phrasing, article/preposition usage, punctuation flow).",
+      "Sentence merges/splits are allowed only when driven by punctuation boundary edits. No full-sentence rewrites.",
     ].join("\n");
   }
 
   return [
     "Strictness: HIGH.",
-    "Allowed edits: all MEDIUM edits plus consistency normalization (serial comma consistency, hyphenation consistency, capitalization consistency, number-format consistency).",
-    "Sentence boundary guidance: prefer punctuation-driven boundary adjustments and avoid major sentence restructuring.",
-    "Disallowed edits: full-sentence rewrites.",
+    sharedLine,
+    "Allow typo/spelling fixes, clear grammar fixes, capitalization fixes, essential punctuation fixes, and local readability cleanup.",
+    "Allow consistency normalization (serial commas, hyphenation, capitalization, number formatting).",
+    "Sentence merges/splits are allowed only when driven by punctuation boundary edits. No full-sentence rewrites.",
   ].join("\n");
 }
 
