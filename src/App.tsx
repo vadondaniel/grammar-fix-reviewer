@@ -217,6 +217,11 @@ const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
   provider: "google",
   googleApiKey: "",
   googleModel: GOOGLE_DEFAULT_MODEL,
+  googleRateLimits: {
+    rpm: 30,
+    tpm: 15_000,
+    rpd: 14_400,
+  },
   ollamaBaseUrl: "http://localhost:11434",
   ollamaModel: "gemma3",
   chunkTargetChars: 300,
@@ -1288,6 +1293,68 @@ function App() {
                       disabled={isBusy}
                     />
                   </label>
+                  <div className="llm-rate-grid">
+                    <label className="llm-field">
+                      <span>Google RPM</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={llmSettings.googleRateLimits.rpm}
+                        onChange={(event) =>
+                          setLlmSettings((previous) => ({
+                            ...previous,
+                            googleRateLimits: {
+                              ...previous.googleRateLimits,
+                              rpm: Number.isFinite(Number(event.target.value))
+                                ? Math.max(1, Number(event.target.value))
+                                : previous.googleRateLimits.rpm,
+                            },
+                          }))
+                        }
+                        disabled={isBusy}
+                      />
+                    </label>
+                    <label className="llm-field">
+                      <span>Google TPM</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={llmSettings.googleRateLimits.tpm}
+                        onChange={(event) =>
+                          setLlmSettings((previous) => ({
+                            ...previous,
+                            googleRateLimits: {
+                              ...previous.googleRateLimits,
+                              tpm: Number.isFinite(Number(event.target.value))
+                                ? Math.max(1, Number(event.target.value))
+                                : previous.googleRateLimits.tpm,
+                            },
+                          }))
+                        }
+                        disabled={isBusy}
+                      />
+                    </label>
+                    <label className="llm-field">
+                      <span>Google RPD</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={llmSettings.googleRateLimits.rpd}
+                        onChange={(event) =>
+                          setLlmSettings((previous) => ({
+                            ...previous,
+                            googleRateLimits: {
+                              ...previous.googleRateLimits,
+                              rpd: Number.isFinite(Number(event.target.value))
+                                ? Math.max(1, Number(event.target.value))
+                                : previous.googleRateLimits.rpd,
+                            },
+                          }))
+                        }
+                        disabled={isBusy}
+                      />
+                    </label>
+                  </div>
                 </>
               ) : (
                 <>

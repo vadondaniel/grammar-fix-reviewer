@@ -1,4 +1,5 @@
 import type { LlmSettings } from "../../types";
+import { awaitGoogleQuota } from "./googleRateLimiter";
 
 export const GOOGLE_DEFAULT_MODEL = "gemma-3-27b-it";
 export const OLLAMA_MODELS = [
@@ -28,6 +29,7 @@ async function runGooglePrompt(settings: LlmSettings, prompt: string, signal?: A
   if (!apiKey) {
     throw new Error("Google API key is required.");
   }
+  await awaitGoogleQuota(settings, prompt, signal);
 
   const model = settings.googleModel.trim() || GOOGLE_DEFAULT_MODEL;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;

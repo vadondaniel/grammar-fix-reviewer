@@ -7,6 +7,11 @@ function createSettings(): LlmSettings {
     provider: "google",
     googleApiKey: "test-key",
     googleModel: "gemma-3-27b-it",
+    googleRateLimits: {
+      rpm: 30,
+      tpm: 15_000,
+      rpd: 14_400,
+    },
     ollamaBaseUrl: "http://localhost:11434",
     ollamaModel: "gemma3",
     chunkTargetChars: 120,

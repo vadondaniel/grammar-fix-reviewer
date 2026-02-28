@@ -897,6 +897,13 @@ button:disabled {
   gap: 0.6rem;
 }
 
+.llm-rate-grid {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
 .llm-field {
   display: grid;
   gap: 0.3rem;
@@ -1044,7 +1051,12 @@ button:disabled {
   }
 
   .llm-options,
-  .llm-inline-actions {
+  .llm-inline-actions,
+  .llm-rate-grid {
     grid-column: span 1;
+  }
+
+  .llm-rate-grid {
+    grid-template-columns: 1fr;
   }
 }

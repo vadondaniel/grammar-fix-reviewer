@@ -27,6 +27,11 @@ export function createDefaultLlmSettings(): LlmSettings {
     provider: "google",
     googleApiKey: "",
     googleModel: GOOGLE_DEFAULT_MODEL,
+    googleRateLimits: {
+      rpm: 30,
+      tpm: 15_000,
+      rpd: 14_400,
+    },
     ollamaBaseUrl: "http://localhost:11434",
     ollamaModel: "gemma3",
     chunkTargetChars: 300,
@@ -51,6 +56,20 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
     provider: candidate.provider === "ollama" ? "ollama" : "google",
     googleApiKey: candidate.googleApiKey ?? defaults.googleApiKey,
     googleModel: candidate.googleModel ?? defaults.googleModel,
+    googleRateLimits: {
+      rpm:
+        typeof candidate.googleRateLimits?.rpm === "number" && Number.isFinite(candidate.googleRateLimits.rpm)
+          ? Math.max(1, Math.floor(candidate.googleRateLimits.rpm))
+          : defaults.googleRateLimits.rpm,
+      tpm:
+        typeof candidate.googleRateLimits?.tpm === "number" && Number.isFinite(candidate.googleRateLimits.tpm)
+          ? Math.max(1, Math.floor(candidate.googleRateLimits.tpm))
+          : defaults.googleRateLimits.tpm,
+      rpd:
+        typeof candidate.googleRateLimits?.rpd === "number" && Number.isFinite(candidate.googleRateLimits.rpd)
+          ? Math.max(1, Math.floor(candidate.googleRateLimits.rpd))
+          : defaults.googleRateLimits.rpd,
+    },
     ollamaBaseUrl: candidate.ollamaBaseUrl ?? defaults.ollamaBaseUrl,
     ollamaModel: candidate.ollamaModel ?? defaults.ollamaModel,
     chunkTargetChars:

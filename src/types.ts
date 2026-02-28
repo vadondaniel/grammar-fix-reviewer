@@ -71,6 +71,11 @@ export interface LlmSettings {
   provider: LlmProvider;
   googleApiKey: string;
   googleModel: string;
+  googleRateLimits: {
+    rpm: number;
+    tpm: number;
+    rpd: number;
+  };
   ollamaBaseUrl: string;
   ollamaModel: string;
   chunkTargetChars: number;
