@@ -225,6 +225,7 @@ const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
   ollamaBaseUrl: "http://localhost:11434",
   ollamaModel: "gemma3",
   chunkTargetChars: 300,
+  requestConcurrency: 1,
   instructions: {
     enableSpelling: false,
     spellingMode: "american",
@@ -1416,6 +1417,25 @@ function App() {
                       chunkTargetChars: Number.isFinite(Number(event.target.value))
                         ? Math.max(120, Number(event.target.value))
                         : previous.chunkTargetChars,
+                    }))
+                  }
+                  disabled={isBusy}
+                />
+              </label>
+
+              <label className="llm-field llm-field-narrow">
+                <span>Request concurrency</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={llmSettings.requestConcurrency}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      requestConcurrency: Number.isFinite(Number(event.target.value))
+                        ? Math.max(1, Math.min(8, Number(event.target.value)))
+                        : previous.requestConcurrency,
                     }))
                   }
                   disabled={isBusy}

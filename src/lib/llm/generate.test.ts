@@ -15,6 +15,7 @@ function createSettings(): LlmSettings {
     ollamaBaseUrl: "http://localhost:11434",
     ollamaModel: "gemma3",
     chunkTargetChars: 120,
+    requestConcurrency: 1,
     instructions: {
       enableSpelling: false,
       spellingMode: "american",
@@ -119,5 +120,36 @@ describe("generateFixedTextFromLlm", () => {
 
     expect(result.warnings.length).toBe(1);
     expect(result.text).toBe(`${first}\n\n<p>tail!</p>`);
+  });
+
+  it("supports concurrent chunk processing while preserving output order", async () => {
+    const settings = createSettings();
+    settings.requestConcurrency = 3;
+    const source = `${"a".repeat(80)}.\n\n${"b".repeat(80)}.\n\n${"c".repeat(80)}.`;
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings,
+      },
+      {
+        runPrompt: async (_settings, prompt) => {
+          const match = /MAIN_CHUNK:\n([\s\S]*?)\n\nCONTEXT_AFTER:/.exec(prompt);
+          const mainChunk = (match?.[1] ?? "").trim();
+          inFlight += 1;
+          if (inFlight > maxInFlight) {
+            maxInFlight = inFlight;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          inFlight -= 1;
+          return mainChunk;
+        },
+      },
+    );
+
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(result.text).toBe(source);
   });
 });

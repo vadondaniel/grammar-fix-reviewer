@@ -35,6 +35,7 @@ export function createDefaultLlmSettings(): LlmSettings {
     ollamaBaseUrl: "http://localhost:11434",
     ollamaModel: "gemma3",
     chunkTargetChars: 300,
+    requestConcurrency: 1,
     instructions: {
       enableSpelling: false,
       spellingMode: "american",
@@ -76,6 +77,10 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
       typeof candidate.chunkTargetChars === "number" && Number.isFinite(candidate.chunkTargetChars)
         ? candidate.chunkTargetChars
         : defaults.chunkTargetChars,
+    requestConcurrency:
+      typeof candidate.requestConcurrency === "number" && Number.isFinite(candidate.requestConcurrency)
+        ? Math.max(1, Math.floor(candidate.requestConcurrency))
+        : defaults.requestConcurrency,
     instructions: {
       enableSpelling: candidate.instructions?.enableSpelling ?? defaults.instructions.enableSpelling,
       spellingMode: candidate.instructions?.spellingMode === "british" ? "british" : "american",
@@ -121,17 +126,21 @@ export async function generateFixedTextFromLlm(
   const runPrompt = dependencies.runPrompt ?? runProviderPrompt;
   const validateHtml = dependencies.validateHtml ?? validateHtmlStructure;
   const warnings: string[] = [];
-  const outputs: string[] = [];
+  const outputs = new Array<string>(chunks.length);
+  const workerCount = Math.min(chunks.length, Math.max(1, Math.floor(settings.requestConcurrency)));
+  let nextChunkIndex = 0;
+  let firstFatalError: Error | null = null;
 
   emit(args.onProgress, {
     status: "started",
     chunkIndex: 0,
     totalChunks: chunks.length,
     attempt: 0,
-    message: `Starting generation for ${chunks.length} chunk(s).`,
+    message: `Starting generation for ${chunks.length} chunk(s) at concurrency ${workerCount}.`,
   });
 
-  for (const chunk of chunks) {
+  const processChunk = async (chunkIndex: number): Promise<string> => {
+    const chunk = chunks[chunkIndex];
     assertNotAborted(args.signal);
     const chunkNumber = chunk.index + 1;
     let attempt = 1;
@@ -219,7 +228,6 @@ export async function generateFixedTextFromLlm(
       throw new Error(`Chunk ${chunkNumber} did not produce output.`);
     }
 
-    outputs.push(chunkOutput);
     emit(args.onProgress, {
       status: "chunk-complete",
       chunkIndex: chunkNumber,
@@ -227,6 +235,49 @@ export async function generateFixedTextFromLlm(
       attempt,
       message: `Chunk ${chunkNumber}/${chunks.length} complete.`,
     });
+    return chunkOutput;
+  };
+
+  const takeNextChunkIndex = (): number | null => {
+    if (nextChunkIndex >= chunks.length) {
+      return null;
+    }
+    const index = nextChunkIndex;
+    nextChunkIndex += 1;
+    return index;
+  };
+
+  const worker = async (): Promise<void> => {
+    while (true) {
+      if (firstFatalError) {
+        return;
+      }
+      const chunkIndex = takeNextChunkIndex();
+      if (chunkIndex === null) {
+        return;
+      }
+      try {
+        const output = await processChunk(chunkIndex);
+        outputs[chunkIndex] = output;
+      } catch (error) {
+        if (!firstFatalError) {
+          firstFatalError = error instanceof Error ? error : new Error("Unknown generation error.");
+        }
+        return;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  if (firstFatalError) {
+    throw firstFatalError;
+  }
+
+  for (let i = 0; i < outputs.length; i += 1) {
+    if (typeof outputs[i] !== "string") {
+      throw new Error("Generation completed with missing chunk output.");
+    }
   }
 
   const text = outputs.join("\n\n");
