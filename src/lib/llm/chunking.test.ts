@@ -29,6 +29,15 @@ describe("buildLlmChunks", () => {
     expect(chunks[1].contextAfter).toBe("C.");
   });
 
+  it("supports a larger context window size", () => {
+    const source = "A.\n\nB.\n\nC.\n\nD.\n\nE.";
+    const chunks = buildLlmChunks(source, 1, 2);
+
+    expect(chunks).toHaveLength(5);
+    expect(chunks[2].contextBefore).toBe("A.\n\nB.");
+    expect(chunks[2].contextAfter).toBe("D.\n\nE.");
+  });
+
   it("keeps structural boundary paragraphs in separate chunks", () => {
     const source =
       "<p>Before.</p>\n\n" +

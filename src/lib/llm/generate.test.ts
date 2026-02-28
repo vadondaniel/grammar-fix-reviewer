@@ -15,6 +15,7 @@ function createSettings(): LlmSettings {
     ollamaBaseUrl: "http://localhost:11434",
     ollamaModel: "gemma3",
     chunkTargetChars: 120,
+    contextWindowChunks: 1,
     requestConcurrency: 1,
     maxChunkRetries: 2,
     instructions: {

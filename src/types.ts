@@ -79,6 +79,7 @@ export interface LlmSettings {
   ollamaBaseUrl: string;
   ollamaModel: string;
   chunkTargetChars: number;
+  contextWindowChunks: number;
   requestConcurrency: number;
   maxChunkRetries: number;
   instructions: LlmInstructionFlags;

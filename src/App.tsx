@@ -265,6 +265,7 @@ const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
   ollamaBaseUrl: "http://localhost:11434",
   ollamaModel: "gemma3",
   chunkTargetChars: 300,
+  contextWindowChunks: 1,
   requestConcurrency: 1,
   maxChunkRetries: 3,
   instructions: {
@@ -1639,6 +1640,25 @@ function App() {
                       chunkTargetChars: Number.isFinite(Number(event.target.value))
                         ? Math.max(120, Number(event.target.value))
                         : previous.chunkTargetChars,
+                    }))
+                  }
+                  disabled={isBusy}
+                />
+              </label>
+
+              <label className="llm-field llm-field-narrow">
+                <span>Context chunks/side</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={4}
+                  value={llmSettings.contextWindowChunks}
+                  onChange={(event) =>
+                    setLlmSettings((previous) => ({
+                      ...previous,
+                      contextWindowChunks: Number.isFinite(Number(event.target.value))
+                        ? Math.max(0, Math.min(4, Number(event.target.value)))
+                        : previous.contextWindowChunks,
                     }))
                   }
                   disabled={isBusy}

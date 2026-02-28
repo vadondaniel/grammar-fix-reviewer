@@ -37,6 +37,7 @@ export function createDefaultLlmSettings(): LlmSettings {
     ollamaBaseUrl: "http://localhost:11434",
     ollamaModel: "gemma3",
     chunkTargetChars: 300,
+    contextWindowChunks: 1,
     requestConcurrency: 1,
     maxChunkRetries: 3,
     instructions: {
@@ -80,6 +81,10 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
       typeof candidate.chunkTargetChars === "number" && Number.isFinite(candidate.chunkTargetChars)
         ? candidate.chunkTargetChars
         : defaults.chunkTargetChars,
+    contextWindowChunks:
+      typeof candidate.contextWindowChunks === "number" && Number.isFinite(candidate.contextWindowChunks)
+        ? Math.max(0, Math.min(4, Math.floor(candidate.contextWindowChunks)))
+        : defaults.contextWindowChunks,
     requestConcurrency:
       typeof candidate.requestConcurrency === "number" && Number.isFinite(candidate.requestConcurrency)
         ? Math.max(1, Math.floor(candidate.requestConcurrency))
@@ -135,7 +140,7 @@ export async function generateFixedTextFromLlm(
   dependencies: GenerateDependencies = {},
 ): Promise<GenerateFixedTextResult> {
   const settings = normalizeLlmSettings(args.settings);
-  const chunks = buildLlmChunks(args.sourceText, settings.chunkTargetChars);
+  const chunks = buildLlmChunks(args.sourceText, settings.chunkTargetChars, settings.contextWindowChunks);
   if (chunks.length === 0) {
     return { text: args.sourceText, warnings: [], failedChunks: [] };
   }
