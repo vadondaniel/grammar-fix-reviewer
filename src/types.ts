@@ -60,6 +60,7 @@ export type PromptMode = "standard" | "minimal";
 export type PromptFormat = "plaintext" | "json";
 
 export interface LlmInstructionFlags {
+  enableStrictness: boolean;
   enableSpelling: boolean;
   spellingMode: SpellingMode;
   enablePunctuation: boolean;

@@ -263,6 +263,7 @@ const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
   enforceStrictnessChecks: true,
   enforceHtmlChecks: true,
   instructions: {
+    enableStrictness: true,
     enableSpelling: false,
     spellingMode: "american",
     enablePunctuation: false,

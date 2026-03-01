@@ -25,6 +25,7 @@ function createSettings(): LlmSettings {
     enforceStrictnessChecks: true,
     enforceHtmlChecks: true,
     instructions: {
+      enableStrictness: true,
       enableSpelling: false,
       spellingMode: "american",
       enablePunctuation: false,

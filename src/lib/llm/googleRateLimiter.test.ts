@@ -25,6 +25,7 @@ function createSettings(overrides?: Partial<LlmSettings["googleRateLimits"]>): L
     enforceStrictnessChecks: true,
     enforceHtmlChecks: true,
     instructions: {
+      enableStrictness: true,
       enableSpelling: false,
       spellingMode: "american",
       enablePunctuation: false,

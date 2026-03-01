@@ -103,7 +103,9 @@ function buildPlainTextPrompt(
 ): string {
   const minimal = settings.promptMode === "minimal";
   const styleLines = optionalStyleInstructionLines(settings, minimal);
-  const strictnessLines = strictnessInstructionLines(settings.instructions.strictness, minimal);
+  const strictnessLines = settings.instructions.enableStrictness
+    ? strictnessInstructionLines(settings.instructions.strictness, minimal)
+    : [];
 
   const lines: string[] = [];
   lines.push(minimal ? "Grammar-fix MAIN_CHUNK only." : "You are editing text for grammar and quality control.");
@@ -165,7 +167,6 @@ function buildJsonPrompt(
   const payload: Record<string, unknown> = {
     task: "grammar_fix",
     mode: settings.promptMode,
-    strictness: settings.instructions.strictness,
     output: "Return corrected mainChunk text only. No wrappers.",
     rules: minimal
       ? [
@@ -180,10 +181,14 @@ function buildJsonPrompt(
           "Keep meaning unchanged. Do not add or remove content.",
           "Return corrected mainChunk text only. No labels/markdown/metadata.",
         ],
-    strictnessInstructions: strictnessInstructionLines(settings.instructions.strictness, minimal),
     styleInstructions: optionalStyleInstructionLines(settings, minimal),
     mainChunk: chunk.mainText,
   };
+
+  if (settings.instructions.enableStrictness) {
+    payload.strictness = settings.instructions.strictness;
+    payload.strictnessInstructions = strictnessInstructionLines(settings.instructions.strictness, minimal);
+  }
 
   if (retryReason) {
     payload.retryReason = retryReason;

@@ -206,27 +206,6 @@ export function LlmGenerationDialog({
                   </label>
                 )}
 
-                <label className="ai-fix-field">
-                  <span>Grammar strictness</span>
-                  <select
-                    value={llmSettings.instructions.strictness}
-                    onChange={(event) =>
-                      onSettingsChange((previous) => ({
-                        ...previous,
-                        instructions: {
-                          ...previous.instructions,
-                          strictness:
-                            event.target.value === "low" || event.target.value === "high" ? event.target.value : "medium",
-                        },
-                      }))
-                    }
-                    disabled={isBusy}
-                  >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                  </select>
-                </label>
               </div>
 
               <details className="ai-fix-section ai-fix-details">
@@ -518,6 +497,44 @@ export function LlmGenerationDialog({
           {activeTab === "style" && (
             <section id="ai-fix-panel-style" role="tabpanel" aria-labelledby="ai-fix-tab-style" className="ai-fix-section">
               <div className="ai-fix-style-stack">
+                <div className="ai-fix-option-row">
+                  <label className="checkbox-row ai-fix-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={llmSettings.instructions.enableStrictness}
+                      onChange={(event) =>
+                        onSettingsChange((previous) => ({
+                          ...previous,
+                          instructions: {
+                            ...previous.instructions,
+                            enableStrictness: event.target.checked,
+                          },
+                        }))
+                      }
+                      disabled={isBusy}
+                    />
+                    Strictness instructions
+                  </label>
+                  <select
+                    value={llmSettings.instructions.strictness}
+                    onChange={(event) =>
+                      onSettingsChange((previous) => ({
+                        ...previous,
+                        instructions: {
+                          ...previous.instructions,
+                          strictness:
+                            event.target.value === "low" || event.target.value === "high" ? event.target.value : "medium",
+                        },
+                      }))
+                    }
+                    disabled={isBusy || !llmSettings.instructions.enableStrictness}
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+
                 <div className="ai-fix-option-row">
                   <label className="checkbox-row ai-fix-checkbox-row">
                     <input

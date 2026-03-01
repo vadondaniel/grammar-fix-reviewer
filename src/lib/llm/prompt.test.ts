@@ -24,6 +24,7 @@ const baseSettings: LlmSettings = {
   enforceStrictnessChecks: true,
   enforceHtmlChecks: true,
   instructions: {
+    enableStrictness: true,
     enableSpelling: false,
     spellingMode: "american",
     enablePunctuation: false,
@@ -124,5 +125,52 @@ describe("buildChunkPrompt", () => {
     expect(prompt).toContain("\"task\": \"grammar_fix\"");
     expect(prompt).toContain("\"mode\": \"minimal\"");
     expect(prompt).not.toContain("\"context\":");
+  });
+
+  it("can omit strictness parameter from prompt when disabled", () => {
+    const prompt = buildChunkPrompt({
+      chunk: {
+        index: 0,
+        paragraphStart: 0,
+        paragraphEnd: 0,
+        mainText: "Main",
+        contextBefore: "",
+        contextAfter: "",
+      },
+      settings: {
+        ...baseSettings,
+        instructions: {
+          ...baseSettings.instructions,
+          enableStrictness: false,
+        },
+      },
+    });
+
+    expect(prompt).not.toContain("Allowed edits:");
+    expect(prompt).not.toContain("Sentence boundary policy:");
+  });
+
+  it("omits strictness fields in json prompt when strictness is disabled", () => {
+    const prompt = buildChunkPrompt({
+      chunk: {
+        index: 0,
+        paragraphStart: 0,
+        paragraphEnd: 0,
+        mainText: "Main",
+        contextBefore: "",
+        contextAfter: "",
+      },
+      settings: {
+        ...baseSettings,
+        promptFormat: "json",
+        instructions: {
+          ...baseSettings.instructions,
+          enableStrictness: false,
+        },
+      },
+    });
+
+    expect(prompt).not.toContain("\"strictness\"");
+    expect(prompt).not.toContain("\"strictnessInstructions\"");
   });
 });

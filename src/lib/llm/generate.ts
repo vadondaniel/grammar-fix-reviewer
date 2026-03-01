@@ -48,6 +48,7 @@ export function createDefaultLlmSettings(): LlmSettings {
     enforceStrictnessChecks: true,
     enforceHtmlChecks: true,
     instructions: {
+      enableStrictness: true,
       enableSpelling: false,
       spellingMode: "american",
       enablePunctuation: false,
@@ -114,6 +115,7 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
     enforceHtmlChecks:
       typeof candidate.enforceHtmlChecks === "boolean" ? candidate.enforceHtmlChecks : defaults.enforceHtmlChecks,
     instructions: {
+      enableStrictness: candidate.instructions?.enableStrictness ?? defaults.instructions.enableStrictness,
       enableSpelling: candidate.instructions?.enableSpelling ?? defaults.instructions.enableSpelling,
       spellingMode: candidate.instructions?.spellingMode === "british" ? "british" : "american",
       enablePunctuation: candidate.instructions?.enablePunctuation ?? defaults.instructions.enablePunctuation,
