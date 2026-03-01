@@ -9,9 +9,16 @@ describe("validateHtmlStructure", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("rejects structure changes", () => {
+  it("allows inline tag changes when structural layout is preserved", () => {
     const source = "<p>Hello <em>world</em>.</p>";
-    const candidate = "<p>Hello world.</p>";
+    const candidate = "<p>Hello <strong>world</strong>.</p>";
+    const result = validateHtmlStructure(source, candidate);
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects structural layout changes", () => {
+    const source = "<p>Hello <em>world</em>.</p>";
+    const candidate = "Hello <em>world</em>.";
     const result = validateHtmlStructure(source, candidate);
     expect(result.ok).toBe(false);
   });

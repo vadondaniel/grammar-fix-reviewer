@@ -17,8 +17,11 @@ function createSettings(): LlmSettings {
     ollamaDisableThinking: false,
     chunkTargetChars: 120,
     contextWindowChunks: 1,
+    enableChunkTargetGrouping: true,
     requestConcurrency: 1,
     maxChunkRetries: 2,
+    enforceStrictnessChecks: true,
+    enforceHtmlChecks: true,
     instructions: {
       enableSpelling: false,
       spellingMode: "american",
@@ -100,7 +103,7 @@ describe("generateFixedTextFromLlm", () => {
   });
 
   it("falls back to original chunk when html keeps failing validation", async () => {
-    const source = "<div><span>Alpha</span><span>Beta</span></div>";
+    const source = "<p>Alpha</p><p>Beta</p>";
     let calls = 0;
 
     const result = await generateFixedTextFromLlm(
@@ -111,7 +114,7 @@ describe("generateFixedTextFromLlm", () => {
       {
         runPrompt: async () => {
           calls += 1;
-          return "<span>Alpha</span><em>Beta</em>";
+          return "<p>Alpha</p><div>Beta</div>";
         },
       },
     );
@@ -119,6 +122,64 @@ describe("generateFixedTextFromLlm", () => {
     expect(calls).toBe(3);
     expect(result.warnings.length).toBe(1);
     expect(result.text).toBe(source);
+  });
+
+  it("accepts output even when strictness limits are exceeded if strictness checks are disabled", async () => {
+    const source = "The quick brown fox jumps over the lazy dog.";
+    const settings = createSettings();
+    settings.enforceStrictnessChecks = false;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings,
+      },
+      {
+        runPrompt: async () => "I completely rewrote this sentence into something entirely unrelated and much longer.",
+      },
+    );
+
+    expect(result.text).toBe("I completely rewrote this sentence into something entirely unrelated and much longer.");
+    expect(result.failedChunks).toHaveLength(0);
+  });
+
+  it("accepts html structure changes when html checks are disabled", async () => {
+    const source = "<p>Alpha <em>Beta</em></p>";
+    const settings = createSettings();
+    settings.enforceHtmlChecks = false;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings,
+      },
+      {
+        runPrompt: async () => "Alpha Beta.",
+      },
+    );
+
+    expect(result.text).toBe("<p>Alpha Beta.</p>");
+    expect(result.failedChunks).toHaveLength(0);
+  });
+
+  it("captures attempt history for failed validation fallbacks", async () => {
+    const source = "<p>Alpha</p><p>Beta</p>";
+    const settings = createSettings();
+    settings.maxChunkRetries = 1;
+
+    const result = await generateFixedTextFromLlm(
+      {
+        sourceText: source,
+        settings,
+      },
+      {
+        runPrompt: async () => "<p>Alpha</p><div>Beta</div>",
+      },
+    );
+
+    expect(result.failedChunks).toHaveLength(1);
+    expect(result.failedChunks[0].attempts?.length).toBeGreaterThanOrEqual(1);
+    expect(result.failedChunks[0].attempts?.[0].stage).toBe("html-validation");
   });
 
   it("keeps outer html shell stable while allowing inner edits", async () => {

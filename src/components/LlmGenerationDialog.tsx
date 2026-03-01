@@ -30,6 +30,7 @@ interface LlmGenerationDialogProps {
   onCancel: () => void;
   onProbeOllama: () => void;
   onSettingsChange: Dispatch<SetStateAction<LlmSettings>>;
+  onApplyFailedCandidate: (chunkIndex: number, candidateText: string) => void;
 }
 
 function formatDurationShort(totalSeconds: number): string {
@@ -63,6 +64,7 @@ export function LlmGenerationDialog({
   onCancel,
   onProbeOllama,
   onSettingsChange,
+  onApplyFailedCandidate,
 }: LlmGenerationDialogProps) {
   if (!isOpen) {
     return null;
@@ -352,7 +354,7 @@ export function LlmGenerationDialog({
                               : previous.chunkTargetChars,
                           }))
                         }
-                        disabled={isBusy}
+                        disabled={isBusy || !llmSettings.enableChunkTargetGrouping}
                       />
                     </label>
 
@@ -411,6 +413,50 @@ export function LlmGenerationDialog({
                         }
                         disabled={isBusy}
                       />
+                    </label>
+                  </div>
+                  <div className="ai-fix-guard-stack">
+                    <label className="checkbox-row ai-fix-guard-toggle">
+                      <input
+                        type="checkbox"
+                        checked={llmSettings.enableChunkTargetGrouping}
+                        onChange={(event) =>
+                          onSettingsChange((previous) => ({
+                            ...previous,
+                            enableChunkTargetGrouping: event.target.checked,
+                          }))
+                        }
+                        disabled={isBusy}
+                      />
+                      Group short paragraphs by char target
+                    </label>
+                    <label className="checkbox-row ai-fix-guard-toggle">
+                      <input
+                        type="checkbox"
+                        checked={llmSettings.enforceStrictnessChecks}
+                        onChange={(event) =>
+                          onSettingsChange((previous) => ({
+                            ...previous,
+                            enforceStrictnessChecks: event.target.checked,
+                          }))
+                        }
+                        disabled={isBusy}
+                      />
+                      Enforce strictness checks
+                    </label>
+                    <label className="checkbox-row ai-fix-guard-toggle">
+                      <input
+                        type="checkbox"
+                        checked={llmSettings.enforceHtmlChecks}
+                        onChange={(event) =>
+                          onSettingsChange((previous) => ({
+                            ...previous,
+                            enforceHtmlChecks: event.target.checked,
+                          }))
+                        }
+                        disabled={isBusy}
+                      />
+                      Enforce HTML integrity checks
                     </label>
                   </div>
                 </div>
@@ -581,7 +627,47 @@ export function LlmGenerationDialog({
                                 <strong>Last candidate output</strong>
                               </p>
                               <pre>{failed.lastCandidateText}</pre>
+                              <div className="ai-fix-candidate-actions">
+                                <button
+                                  type="button"
+                                  onClick={() => onApplyFailedCandidate(failed.chunkIndex, failed.lastCandidateText ?? "")}
+                                  disabled={isBusy}
+                                >
+                                  Use last candidate
+                                </button>
+                              </div>
                             </>
+                          )}
+                          {failed.attempts && failed.attempts.length > 0 && (
+                            <details className="ai-fix-attempts">
+                              <summary>Attempts ({failed.attempts.length})</summary>
+                              <div className="ai-fix-attempt-list">
+                                {failed.attempts.map((attemptEntry, attemptIndex) => (
+                                  <details
+                                    key={`failed-chunk-${failed.chunkIndex}-attempt-${attemptEntry.attempt}-${attemptIndex}`}
+                                    className="ai-fix-attempt-item"
+                                  >
+                                    <summary>
+                                      Attempt {attemptEntry.attempt} [{attemptEntry.stage}] - {attemptEntry.reason}
+                                    </summary>
+                                    {attemptEntry.candidateText && (
+                                      <>
+                                        <pre>{attemptEntry.candidateText}</pre>
+                                        <div className="ai-fix-candidate-actions">
+                                          <button
+                                            type="button"
+                                            onClick={() => onApplyFailedCandidate(failed.chunkIndex, attemptEntry.candidateText ?? "")}
+                                            disabled={isBusy}
+                                          >
+                                            Use this attempt
+                                          </button>
+                                        </div>
+                                      </>
+                                    )}
+                                  </details>
+                                ))}
+                              </div>
+                            </details>
                           )}
                         </div>
                       </details>

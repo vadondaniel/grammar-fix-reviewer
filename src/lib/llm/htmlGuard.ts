@@ -20,6 +20,44 @@ const VOID_TAGS = new Set([
   "wbr",
 ]);
 
+const STRUCTURAL_TAGS = new Set([
+  "html",
+  "body",
+  "main",
+  "header",
+  "footer",
+  "nav",
+  "section",
+  "article",
+  "aside",
+  "div",
+  "p",
+  "ul",
+  "ol",
+  "li",
+  "dl",
+  "dt",
+  "dd",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "th",
+  "td",
+  "colgroup",
+  "caption",
+  "figure",
+  "figcaption",
+  "blockquote",
+  "pre",
+  "details",
+  "summary",
+  "form",
+  "fieldset",
+  "legend",
+]);
+
 interface HtmlTagToken {
   kind: "open" | "close" | "self";
   tagName: string;
@@ -68,6 +106,14 @@ function tagSignature(tokens: HtmlTagToken[]): string {
   return tokens.map((token) => `${token.kind}:${token.tagName}`).join("|");
 }
 
+function isStructuralTagName(tagName: string): boolean {
+  return STRUCTURAL_TAGS.has(tagName) || /^h[1-6]$/.test(tagName);
+}
+
+function structuralTagSignature(tokens: HtmlTagToken[]): string {
+  return tagSignature(tokens.filter((token) => isStructuralTagName(token.tagName)));
+}
+
 export function validateHtmlStructure(sourceChunk: string, candidateChunk: string): HtmlValidationResult {
   const sourceTokens = extractTagTokens(sourceChunk);
   const candidateTokens = extractTagTokens(candidateChunk);
@@ -76,8 +122,8 @@ export function validateHtmlStructure(sourceChunk: string, candidateChunk: strin
     return { ok: true };
   }
 
-  if (tagSignature(sourceTokens) !== tagSignature(candidateTokens)) {
-    return { ok: false, reason: "Candidate chunk changed HTML tag structure." };
+  if (structuralTagSignature(sourceTokens) !== structuralTagSignature(candidateTokens)) {
+    return { ok: false, reason: "Candidate chunk changed HTML structural tag layout." };
   }
 
   // Chunks can be partial HTML fragments (for example inside nested <div> blocks),

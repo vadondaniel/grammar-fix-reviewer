@@ -1,4 +1,4 @@
-import type { LlmFailedChunk, LlmProgress, LlmSettings } from "../../types";
+import type { LlmChunkAttempt, LlmFailedChunk, LlmProgress, LlmSettings } from "../../types";
 import { buildLlmChunks } from "./chunking";
 import { validateHtmlStructure } from "./htmlGuard";
 import { extractOuterHtmlShell, reapplyOuterHtmlShell } from "./htmlShell";
@@ -20,6 +20,7 @@ interface GenerateDependencies {
 
 export interface GenerateFixedTextResult {
   text: string;
+  outputChunks: string[];
   warnings: string[];
   failedChunks: LlmFailedChunk[];
 }
@@ -39,8 +40,11 @@ export function createDefaultLlmSettings(): LlmSettings {
     ollamaDisableThinking: false,
     chunkTargetChars: 300,
     contextWindowChunks: 1,
+    enableChunkTargetGrouping: true,
     requestConcurrency: 1,
     maxChunkRetries: 3,
+    enforceStrictnessChecks: true,
+    enforceHtmlChecks: true,
     instructions: {
       enableSpelling: false,
       spellingMode: "american",
@@ -87,6 +91,10 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
       typeof candidate.contextWindowChunks === "number" && Number.isFinite(candidate.contextWindowChunks)
         ? Math.max(0, Math.min(4, Math.floor(candidate.contextWindowChunks)))
         : defaults.contextWindowChunks,
+    enableChunkTargetGrouping:
+      typeof candidate.enableChunkTargetGrouping === "boolean"
+        ? candidate.enableChunkTargetGrouping
+        : defaults.enableChunkTargetGrouping,
     requestConcurrency:
       typeof candidate.requestConcurrency === "number" && Number.isFinite(candidate.requestConcurrency)
         ? Math.max(1, Math.floor(candidate.requestConcurrency))
@@ -95,6 +103,12 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
       typeof candidate.maxChunkRetries === "number" && Number.isFinite(candidate.maxChunkRetries)
         ? Math.max(0, Math.min(8, Math.floor(candidate.maxChunkRetries)))
         : defaults.maxChunkRetries,
+    enforceStrictnessChecks:
+      typeof candidate.enforceStrictnessChecks === "boolean"
+        ? candidate.enforceStrictnessChecks
+        : defaults.enforceStrictnessChecks,
+    enforceHtmlChecks:
+      typeof candidate.enforceHtmlChecks === "boolean" ? candidate.enforceHtmlChecks : defaults.enforceHtmlChecks,
     instructions: {
       enableSpelling: candidate.instructions?.enableSpelling ?? defaults.instructions.enableSpelling,
       spellingMode: candidate.instructions?.spellingMode === "british" ? "british" : "american",
@@ -142,9 +156,14 @@ export async function generateFixedTextFromLlm(
   dependencies: GenerateDependencies = {},
 ): Promise<GenerateFixedTextResult> {
   const settings = normalizeLlmSettings(args.settings);
-  const chunks = buildLlmChunks(args.sourceText, settings.chunkTargetChars, settings.contextWindowChunks);
+  const chunks = buildLlmChunks(
+    args.sourceText,
+    settings.chunkTargetChars,
+    settings.contextWindowChunks,
+    settings.enableChunkTargetGrouping,
+  );
   if (chunks.length === 0) {
-    return { text: args.sourceText, warnings: [], failedChunks: [] };
+    return { text: args.sourceText, outputChunks: [], warnings: [], failedChunks: [] };
   }
 
   const runPrompt = dependencies.runPrompt ?? runProviderPrompt;
@@ -174,6 +193,7 @@ export async function generateFixedTextFromLlm(
     let attempt = 1;
     let retryReason: string | undefined;
     let chunkOutput: string | null = null;
+    const attemptHistory: LlmChunkAttempt[] = [];
 
     if (modelMainChunk.trim().length === 0) {
       emit(args.onProgress, {
@@ -214,21 +234,31 @@ export async function generateFixedTextFromLlm(
 
       try {
         const providerOutput = await runPrompt(settings, prompt, args.signal);
-        const outputValidation = validateLlmOutput(modelMainChunk, providerOutput, settings.instructions.strictness);
+        const outputValidation = validateLlmOutput(modelMainChunk, providerOutput, settings.instructions.strictness, {
+          enforceStrictnessChecks: settings.enforceStrictnessChecks,
+        });
         if (!outputValidation.ok) {
+          const outputFailureReason = retryReasonText(outputValidation);
+          attemptHistory.push({
+            attempt,
+            stage: "output-validation",
+            reason: outputFailureReason,
+            candidateText: providerOutput,
+          });
           if (attempt < maxAttempts) {
-            retryReason = retryReasonText(outputValidation);
+            retryReason = outputFailureReason;
             attempt += 1;
             continue;
           }
           failedChunks.push({
             chunkIndex: chunkNumber,
-            reason: `Output validation failure: ${retryReasonText(outputValidation)}`,
+            reason: `Output validation failure: ${outputFailureReason}`,
             sourceText: chunk.mainText,
             lastCandidateText: providerOutput,
+            attempts: attemptHistory,
           });
           chunkOutput = chunk.mainText;
-          const warning = `Chunk ${chunkNumber}: kept original text after output validation failure (${retryReasonText(outputValidation)}).`;
+          const warning = `Chunk ${chunkNumber}: kept original text after output validation failure (${outputFailureReason}).`;
           warnings.push(warning);
           emit(args.onProgress, {
             status: "chunk-warning",
@@ -242,31 +272,41 @@ export async function generateFixedTextFromLlm(
         }
 
         const outputWithShell = reapplyOuterHtmlShell(shell, outputValidation.text);
-        const htmlValidation = validateHtml(chunk.mainText, outputWithShell);
-        if (!htmlValidation.ok) {
-          if (attempt < maxAttempts) {
-            retryReason = htmlValidation.reason ?? "Output changed HTML structure.";
-            attempt += 1;
-            continue;
+        if (settings.enforceHtmlChecks) {
+          const htmlValidation = validateHtml(chunk.mainText, outputWithShell);
+          if (!htmlValidation.ok) {
+            const htmlFailureReason = htmlValidation.reason ?? "Output changed HTML structure.";
+            attemptHistory.push({
+              attempt,
+              stage: "html-validation",
+              reason: htmlFailureReason,
+              candidateText: outputWithShell,
+            });
+            if (attempt < maxAttempts) {
+              retryReason = htmlFailureReason;
+              attempt += 1;
+              continue;
+            }
+            failedChunks.push({
+              chunkIndex: chunkNumber,
+              reason: `HTML validation failure: ${htmlFailureReason}`,
+              sourceText: chunk.mainText,
+              lastCandidateText: outputWithShell,
+              attempts: attemptHistory,
+            });
+            chunkOutput = chunk.mainText;
+            const warning = `Chunk ${chunkNumber}: kept original text after HTML validation failure.`;
+            warnings.push(warning);
+            emit(args.onProgress, {
+              status: "chunk-warning",
+              chunkIndex: chunkNumber,
+              totalChunks: chunks.length,
+              attempt,
+              message: warning,
+              warning,
+            });
+            break;
           }
-          failedChunks.push({
-            chunkIndex: chunkNumber,
-            reason: `HTML validation failure: ${htmlValidation.reason ?? "Output changed HTML structure."}`,
-            sourceText: chunk.mainText,
-            lastCandidateText: outputWithShell,
-          });
-          chunkOutput = chunk.mainText;
-          const warning = `Chunk ${chunkNumber}: kept original text after HTML validation failure.`;
-          warnings.push(warning);
-          emit(args.onProgress, {
-            status: "chunk-warning",
-            chunkIndex: chunkNumber,
-            totalChunks: chunks.length,
-            attempt,
-            message: warning,
-            warning,
-          });
-          break;
         }
 
         chunkOutput = outputWithShell;
@@ -275,13 +315,17 @@ export async function generateFixedTextFromLlm(
         if (args.signal?.aborted || isAbortError(error)) {
           throw new Error("Generation cancelled.");
         }
+        const message = error instanceof Error ? error.message : "Unknown request error.";
+        attemptHistory.push({
+          attempt,
+          stage: "request-error",
+          reason: message,
+        });
         if (attempt < maxAttempts) {
-          const message = error instanceof Error ? error.message : "Unknown request error.";
           retryReason = `Request failed: ${message}`;
           attempt += 1;
           continue;
         }
-        const message = error instanceof Error ? error.message : "Unknown request error.";
         throw new Error(`Chunk ${chunkNumber} failed after ${settings.maxChunkRetries} retr${settings.maxChunkRetries === 1 ? "y" : "ies"}: ${message}`);
       }
     }
@@ -360,5 +404,5 @@ export async function generateFixedTextFromLlm(
     message: "Generation completed.",
   });
 
-  return { text, warnings, failedChunks };
+  return { text, outputChunks: outputs.slice(), warnings, failedChunks };
 }

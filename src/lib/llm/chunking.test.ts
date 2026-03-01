@@ -53,4 +53,14 @@ describe("buildLlmChunks", () => {
     );
     expect(mixed).toBeUndefined();
   });
+
+  it("can disable target grouping and keep one paragraph per chunk", () => {
+    const source = "One.\n\nTwo words.\n\nThird.";
+    const chunks = buildLlmChunks(source, 300, 1, false);
+
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0].mainText).toBe("One.");
+    expect(chunks[1].mainText).toBe("Two words.");
+    expect(chunks[2].mainText).toBe("Third.");
+  });
 });

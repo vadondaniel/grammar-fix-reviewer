@@ -17,8 +17,11 @@ function createSettings(overrides?: Partial<LlmSettings["googleRateLimits"]>): L
     ollamaDisableThinking: false,
     chunkTargetChars: 300,
     contextWindowChunks: 1,
+    enableChunkTargetGrouping: true,
     requestConcurrency: 1,
     maxChunkRetries: 2,
+    enforceStrictnessChecks: true,
+    enforceHtmlChecks: true,
     instructions: {
       enableSpelling: false,
       spellingMode: "american",

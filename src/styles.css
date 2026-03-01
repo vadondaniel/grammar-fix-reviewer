@@ -1026,6 +1026,18 @@ button:disabled {
   flex-wrap: wrap;
 }
 
+.ai-fix-guard-stack {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.ai-fix-guard-toggle {
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--diff-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel-bg) 97%, transparent);
+}
+
 .ai-fix-style-stack {
   display: grid;
   gap: 0.55rem;
@@ -1137,6 +1149,43 @@ button:disabled {
   color: var(--text);
   font-family: "Consolas", "Courier New", monospace;
   font-size: 0.82rem;
+}
+
+.ai-fix-attempts {
+  margin-top: 0.45rem;
+  border: 1px solid var(--diff-border);
+  border-radius: 8px;
+  padding: 0.4rem 0.45rem;
+  background: color-mix(in srgb, var(--panel-bg) 97%, transparent);
+}
+
+.ai-fix-attempts > summary {
+  cursor: pointer;
+  color: var(--text-soft);
+}
+
+.ai-fix-attempt-list {
+  margin-top: 0.4rem;
+}
+
+.ai-fix-attempt-item + .ai-fix-attempt-item {
+  margin-top: 0.3rem;
+}
+
+.ai-fix-attempt-item summary {
+  cursor: pointer;
+  color: var(--text-soft);
+  font-size: 0.84rem;
+}
+
+.ai-fix-attempt-item pre {
+  margin-top: 0.35rem;
+}
+
+.ai-fix-candidate-actions {
+  margin-top: 0.35rem;
+  display: flex;
+  justify-content: flex-end;
 }
 
 .ai-fix-footer {

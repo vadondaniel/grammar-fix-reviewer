@@ -25,11 +25,25 @@ function normalizeLineEndings(value: string): string {
   return value.replace(/\r\n?/g, "\n");
 }
 
+function hasExplanatoryNotePrefix(trimmed: string): boolean {
+  const notePrefix = /^note\s*[:\-]\s*/i.exec(trimmed);
+  if (!notePrefix) {
+    return false;
+  }
+  const remainder = trimmed.slice(notePrefix[0].length).trimStart();
+  return /^(i|we|this|the)\s+(corrected|revised|updated|rewrote|fixed)\b/i.test(remainder)
+    || /^(changes?|corrections?)\b/i.test(remainder)
+    || /^main\s+chunk\b/i.test(remainder);
+}
+
 function hasMetaWrapper(trimmed: string): boolean {
   if (/^(here(?: is|'s)|corrected(?: text)?|revised(?: text)?|result|output|main chunk)\b/i.test(trimmed)) {
     return true;
   }
-  if (/^(note|explanation|analysis)\s*[:\-]/i.test(trimmed)) {
+  if (/^(explanation|analysis)\s*[:\-]/i.test(trimmed)) {
+    return true;
+  }
+  if (hasExplanatoryNotePrefix(trimmed)) {
     return true;
   }
   if (/\b(CONTEXT_BEFORE|CONTEXT_AFTER|MAIN_CHUNK)\b/i.test(trimmed)) {
@@ -79,7 +93,9 @@ export function validateLlmOutput(
   sourceChunk: string,
   candidateText: string,
   strictness: GrammarStrictness,
+  options?: { enforceStrictnessChecks?: boolean },
 ): OutputValidationResult {
+  const enforceStrictnessChecks = options?.enforceStrictnessChecks ?? true;
   const normalized = normalizeLineEndings(candidateText);
   const trimmed = normalized.trim();
   if (!trimmed) {
@@ -94,7 +110,7 @@ export function validateLlmOutput(
     return { ok: false, code: "meta", reason: "Response included non-text wrapper content.", text: trimmed };
   }
 
-  if (strictness === "low") {
+  if (enforceStrictnessChecks && strictness === "low") {
     if (countSentenceBoundaries(sourceChunk) !== countSentenceBoundaries(trimmed)) {
       return {
         ok: false,
@@ -105,15 +121,17 @@ export function validateLlmOutput(
     }
   }
 
-  const metrics = computeDiffMetrics(sourceChunk, trimmed);
-  const limits = STRICTNESS_LIMITS[strictness];
-  if (metrics.changeRatio > limits.maxRatio || metrics.maxContiguousRun > limits.maxRun) {
-    return {
-      ok: false,
-      code: "strictness",
-      reason: `Response exceeded ${strictness} strictness limits.`,
-      text: trimmed,
-    };
+  if (enforceStrictnessChecks) {
+    const metrics = computeDiffMetrics(sourceChunk, trimmed);
+    const limits = STRICTNESS_LIMITS[strictness];
+    if (metrics.changeRatio > limits.maxRatio || metrics.maxContiguousRun > limits.maxRun) {
+      return {
+        ok: false,
+        code: "strictness",
+        reason: `Response exceeded ${strictness} strictness limits.`,
+        text: trimmed,
+      };
+    }
   }
 
   return { ok: true, text: trimmed };

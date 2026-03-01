@@ -81,9 +81,21 @@ export interface LlmSettings {
   ollamaDisableThinking: boolean;
   chunkTargetChars: number;
   contextWindowChunks: number;
+  enableChunkTargetGrouping: boolean;
   requestConcurrency: number;
   maxChunkRetries: number;
+  enforceStrictnessChecks: boolean;
+  enforceHtmlChecks: boolean;
   instructions: LlmInstructionFlags;
+}
+
+export type LlmChunkAttemptStage = "request-error" | "output-validation" | "html-validation";
+
+export interface LlmChunkAttempt {
+  attempt: number;
+  stage: LlmChunkAttemptStage;
+  reason: string;
+  candidateText?: string;
 }
 
 export interface LlmFailedChunk {
@@ -91,6 +103,7 @@ export interface LlmFailedChunk {
   reason: string;
   sourceText: string;
   lastCandidateText?: string;
+  attempts?: LlmChunkAttempt[];
 }
 
 export type LlmProgressStatus =

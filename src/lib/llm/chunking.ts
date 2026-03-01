@@ -26,14 +26,51 @@ function isStructuralBoundaryParagraph(paragraph: string): boolean {
   return false;
 }
 
-export function buildLlmChunks(sourceText: string, targetChars: number, contextWindowChunks = 1): LlmChunk[] {
+export function buildLlmChunks(
+  sourceText: string,
+  targetChars: number,
+  contextWindowChunks = 1,
+  enableTargetGrouping = true,
+): LlmChunk[] {
   const paragraphs = splitParagraphs(sourceText);
   if (paragraphs.length === 0) {
     return [];
   }
 
-  const normalizedTarget = Math.max(1, Math.floor(targetChars));
   const grouped: Array<{ paragraphStart: number; paragraphEnd: number; mainText: string }> = [];
+  const normalizedTarget = Math.max(1, Math.floor(targetChars));
+
+  if (!enableTargetGrouping) {
+    paragraphs.forEach((paragraph, paragraphIndex) => {
+      grouped.push({
+        paragraphStart: paragraphIndex,
+        paragraphEnd: paragraphIndex,
+        mainText: paragraph,
+      });
+    });
+
+    const normalizedContextWindowDisabledGrouping = Math.max(0, Math.floor(contextWindowChunks));
+    return grouped.map((entry, index) => ({
+      index,
+      paragraphStart: entry.paragraphStart,
+      paragraphEnd: entry.paragraphEnd,
+      mainText: entry.mainText,
+      contextBefore:
+        normalizedContextWindowDisabledGrouping > 0
+          ? grouped
+              .slice(Math.max(0, index - normalizedContextWindowDisabledGrouping), index)
+              .map((item) => item.mainText)
+              .join("\n\n")
+          : "",
+      contextAfter:
+        normalizedContextWindowDisabledGrouping > 0
+          ? grouped
+              .slice(index + 1, Math.min(grouped.length, index + 1 + normalizedContextWindowDisabledGrouping))
+              .map((item) => item.mainText)
+              .join("\n\n")
+          : "",
+    }));
+  }
 
   let currentParagraphs: string[] = [];
   let currentStart = 0;

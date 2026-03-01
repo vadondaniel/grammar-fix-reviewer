@@ -236,6 +236,7 @@ interface LlmRunState {
   completedChunks: number;
   runningChunks: number;
   startedAtMs: number | null;
+  outputChunks: string[];
   warnings: string[];
   failedChunks: LlmFailedChunk[];
 }
@@ -254,8 +255,11 @@ const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
   ollamaDisableThinking: false,
   chunkTargetChars: 300,
   contextWindowChunks: 1,
+  enableChunkTargetGrouping: true,
   requestConcurrency: 1,
   maxChunkRetries: 3,
+  enforceStrictnessChecks: true,
+  enforceHtmlChecks: true,
   instructions: {
     enableSpelling: false,
     spellingMode: "american",
@@ -290,6 +294,7 @@ function App() {
     completedChunks: 0,
     runningChunks: 0,
     startedAtMs: null,
+    outputChunks: [],
     warnings: [],
     failedChunks: [],
   });
@@ -885,6 +890,7 @@ function App() {
       completedChunks: 0,
       runningChunks: 0,
       startedAtMs: runStartedAtMs,
+      outputChunks: [],
       warnings: [],
       failedChunks: [],
     });
@@ -912,6 +918,7 @@ function App() {
         return {
           ...previous,
           status: "Generation complete. Fixed text updated.",
+          outputChunks: result.outputChunks,
           warnings: mergedWarnings,
           failedChunks: result.failedChunks,
         };
@@ -948,6 +955,38 @@ function App() {
     setOllamaProbeStatus(result.message);
     setIsOllamaProbeBusy(false);
   };
+
+  const applyFailedChunkCandidate = useCallback(
+    (chunkIndex: number, candidateText: string) => {
+      if (chunkIndex < 1) {
+        return;
+      }
+      let nextFixedText = "";
+      let applied = false;
+      setLlmRunState((previous) => {
+        const chunkArrayIndex = chunkIndex - 1;
+        if (chunkArrayIndex < 0 || chunkArrayIndex >= previous.outputChunks.length) {
+          return previous;
+        }
+        const outputChunks = previous.outputChunks.slice();
+        outputChunks[chunkArrayIndex] = candidateText;
+        nextFixedText = outputChunks.join("\n\n");
+        applied = true;
+        const warning = `Chunk ${chunkIndex}: manually accepted candidate output.`;
+        return {
+          ...previous,
+          status: `Chunk ${chunkIndex} candidate applied to Fixed Text.`,
+          outputChunks,
+          warnings: previous.warnings.includes(warning) ? previous.warnings : [...previous.warnings, warning],
+          failedChunks: previous.failedChunks.filter((entry) => entry.chunkIndex !== chunkIndex),
+        };
+      });
+      if (applied) {
+        setFixedInput(nextFixedText);
+      }
+    },
+    [setFixedInput],
+  );
 
   const handleDecision = (decision: Decision) => {
     if (!activeChange || !session || decision === "undecided") {
@@ -1533,6 +1572,7 @@ function App() {
         onCancel={cancelLlmGeneration}
         onProbeOllama={() => void probeOllama()}
         onSettingsChange={setLlmSettings}
+        onApplyFailedCandidate={applyFailedChunkCandidate}
       />
 
       <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={importSession} />
