@@ -1,8 +1,9 @@
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { LlmGenerationDialog, type LlmDialogTab } from "./components/LlmGenerationDialog";
 import { generateFixedTextFromLlm, normalizeLlmSettings } from "./lib/llm/generate";
 import { extractOuterHtmlShell } from "./lib/llm/htmlShell";
-import { GOOGLE_DEFAULT_MODEL, OLLAMA_MODELS, probeOllamaConnection } from "./lib/llm/providers";
+import { GOOGLE_DEFAULT_MODEL, probeOllamaConnection } from "./lib/llm/providers";
 import { buildMergedOutput } from "./lib/merge";
 import { loadPersistedState, savePersistedState } from "./lib/persistence";
 import { isWhitespaceOnly, normalizeQuotesToCurly, shouldEnableSmartQuotes, tokenizeWithOffsets } from "./lib/text";
@@ -162,20 +163,6 @@ function renderInlineTokenValue(value: string): ReactNode {
   return <span className="whitespace-mark">{toVisibleWhitespace(value)}</span>;
 }
 
-function formatDurationShort(totalSeconds: number): string {
-  const seconds = Math.max(0, Math.floor(totalSeconds));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const remainingSeconds = seconds % 60;
-  if (hours > 0) {
-    return `${hours}h ${minutes}m`;
-  }
-  if (minutes > 0) {
-    return `${minutes}m ${remainingSeconds}s`;
-  }
-  return `${remainingSeconds}s`;
-}
-
 function countDecisions(changes: Change[], decisions: Record<string, Decision>): {
   accepted: number;
   rejected: number;
@@ -294,6 +281,7 @@ function App() {
   const [hydrated, setHydrated] = useState(false);
   const [llmSettings, setLlmSettings] = useState<LlmSettings>(DEFAULT_LLM_SETTINGS);
   const [isLlmModalOpen, setIsLlmModalOpen] = useState(false);
+  const [llmDialogTab, setLlmDialogTab] = useState<LlmDialogTab>("setup");
   const [isOllamaProbeBusy, setIsOllamaProbeBusy] = useState(false);
   const [ollamaProbeStatus, setOllamaProbeStatus] = useState("");
   const [llmRunState, setLlmRunState] = useState<LlmRunState>({
@@ -310,6 +298,11 @@ function App() {
   const llmAbortControllerRef = useRef<AbortController | null>(null);
   const llmRunningChunksRef = useRef<Set<number>>(new Set());
   const llmCompletedChunksRef = useRef<Set<number>>(new Set());
+  const llmProgressFlushTimerRef = useRef<number | null>(null);
+  const llmLifecycleStatusRef = useRef<string>("");
+  const llmTotalChunksRef = useRef<number>(0);
+  const llmWarningsRef = useRef<string[]>([]);
+  const llmStartedAtMsRef = useRef<number | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const changeListRef = useRef<HTMLUListElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
@@ -726,47 +719,88 @@ function App() {
     }
   };
 
-  const onLlmProgress = useCallback((progress: LlmProgress) => {
-    const running = llmRunningChunksRef.current;
-    const completed = llmCompletedChunksRef.current;
+  const flushLlmProgressState = useCallback(() => {
+    llmProgressFlushTimerRef.current = null;
     const nowMs = Date.now();
     setLlmClockMs(nowMs);
-
-    if (progress.status === "started") {
-      running.clear();
-      completed.clear();
-    } else if (progress.status === "chunk-running" || progress.status === "chunk-retry") {
-      running.add(progress.chunkIndex);
-    } else if (progress.status === "chunk-complete" || progress.status === "chunk-warning") {
-      running.delete(progress.chunkIndex);
-      completed.add(progress.chunkIndex);
-    } else if (progress.status === "completed" || progress.status === "failed") {
-      running.clear();
-    }
-
-    setLlmRunState((previous) => {
-      const warnings =
-        progress.warning && !previous.warnings.includes(progress.warning)
-          ? [...previous.warnings, progress.warning]
-          : previous.warnings;
-      const completedChunks = completed.size;
-      const totalChunks = progress.totalChunks || previous.totalChunks;
-      const runningChunks = running.size;
-      const statusMessage =
-        progress.status === "started" || progress.status === "completed" || progress.status === "failed"
-          ? progress.message
-          : "";
-      return {
-        status: statusMessage,
-        totalChunks,
-        completedChunks,
-        runningChunks,
-        startedAtMs: progress.status === "started" ? nowMs : previous.startedAtMs,
-        warnings,
-        failedChunks: previous.failedChunks,
-      };
-    });
+    setLlmRunState((previous) => ({
+      ...previous,
+      status: llmLifecycleStatusRef.current,
+      totalChunks: llmTotalChunksRef.current || previous.totalChunks,
+      completedChunks: llmCompletedChunksRef.current.size,
+      runningChunks: llmRunningChunksRef.current.size,
+      startedAtMs: llmStartedAtMsRef.current ?? previous.startedAtMs,
+      warnings: llmWarningsRef.current,
+    }));
   }, []);
+
+  const queueLlmProgressFlush = useCallback(
+    (immediate = false) => {
+      if (immediate) {
+        if (llmProgressFlushTimerRef.current !== null) {
+          window.clearTimeout(llmProgressFlushTimerRef.current);
+          llmProgressFlushTimerRef.current = null;
+        }
+        flushLlmProgressState();
+        return;
+      }
+      if (llmProgressFlushTimerRef.current !== null) {
+        return;
+      }
+      llmProgressFlushTimerRef.current = window.setTimeout(() => {
+        flushLlmProgressState();
+      }, 200);
+    },
+    [flushLlmProgressState],
+  );
+
+  const onLlmProgress = useCallback(
+    (progress: LlmProgress) => {
+      const running = llmRunningChunksRef.current;
+      const completed = llmCompletedChunksRef.current;
+
+      if (progress.status === "started") {
+        running.clear();
+        completed.clear();
+        llmWarningsRef.current = [];
+        llmStartedAtMsRef.current = Date.now();
+      } else if (progress.status === "chunk-running" || progress.status === "chunk-retry") {
+        running.add(progress.chunkIndex);
+      } else if (progress.status === "chunk-complete" || progress.status === "chunk-warning") {
+        running.delete(progress.chunkIndex);
+        completed.add(progress.chunkIndex);
+      } else if (progress.status === "completed" || progress.status === "failed") {
+        running.clear();
+      }
+
+      if (progress.totalChunks > 0) {
+        llmTotalChunksRef.current = progress.totalChunks;
+      }
+
+      if (progress.warning && !llmWarningsRef.current.includes(progress.warning)) {
+        llmWarningsRef.current = [...llmWarningsRef.current, progress.warning];
+      }
+
+      if (progress.status === "started" || progress.status === "completed" || progress.status === "failed") {
+        llmLifecycleStatusRef.current = progress.message;
+      }
+
+      queueLlmProgressFlush(
+        progress.status === "started" || progress.status === "completed" || progress.status === "failed",
+      );
+    },
+    [queueLlmProgressFlush],
+  );
+
+  useEffect(
+    () => () => {
+      if (llmProgressFlushTimerRef.current !== null) {
+        window.clearTimeout(llmProgressFlushTimerRef.current);
+        llmProgressFlushTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const shouldTick =
@@ -816,6 +850,7 @@ function App() {
       return;
     }
     controller.abort();
+    llmLifecycleStatusRef.current = "Cancelling generation...";
     setBusyLabel("Cancelling generation...");
     setLlmRunState((previous) => ({
       ...previous,
@@ -834,16 +869,26 @@ function App() {
     }
 
     setInputError("");
+    setLlmDialogTab("progress");
+    const runStartedAtMs = Date.now();
+    llmLifecycleStatusRef.current = "Preparing generation...";
+    llmWarningsRef.current = [];
+    llmTotalChunksRef.current = 0;
+    llmStartedAtMsRef.current = runStartedAtMs;
+    if (llmProgressFlushTimerRef.current !== null) {
+      window.clearTimeout(llmProgressFlushTimerRef.current);
+      llmProgressFlushTimerRef.current = null;
+    }
     setLlmRunState({
       status: "Preparing generation...",
       totalChunks: 0,
       completedChunks: 0,
       runningChunks: 0,
-      startedAtMs: Date.now(),
+      startedAtMs: runStartedAtMs,
       warnings: [],
       failedChunks: [],
     });
-    setLlmClockMs(Date.now());
+    setLlmClockMs(runStartedAtMs);
     llmRunningChunksRef.current.clear();
     llmCompletedChunksRef.current.clear();
     const controller = new AbortController();
@@ -860,15 +905,21 @@ function App() {
         signal: controller.signal,
       });
       setFixedInput(result.text);
-      setLlmRunState((previous) => ({
-        ...previous,
-        status: "Generation complete. Fixed text updated.",
-        warnings: [...previous.warnings, ...result.warnings.filter((entry) => !previous.warnings.includes(entry))],
-        failedChunks: result.failedChunks,
-      }));
+      setLlmRunState((previous) => {
+        const mergedWarnings = [...previous.warnings, ...result.warnings.filter((entry) => !previous.warnings.includes(entry))];
+        llmLifecycleStatusRef.current = "Generation complete. Fixed text updated.";
+        llmWarningsRef.current = mergedWarnings;
+        return {
+          ...previous,
+          status: "Generation complete. Fixed text updated.",
+          warnings: mergedWarnings,
+          failedChunks: result.failedChunks,
+        };
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown generation error.";
       const isCancelled = controller.signal.aborted || /cancelled/i.test(message);
+      llmLifecycleStatusRef.current = isCancelled ? "Generation cancelled." : `Generation failed: ${message}`;
       setLlmRunState((previous) => ({
         ...previous,
         status: isCancelled ? "Generation cancelled." : `Generation failed: ${message}`,
@@ -879,6 +930,10 @@ function App() {
         setInputError(`LLM generation failed: ${message}`);
       }
     } finally {
+      if (llmProgressFlushTimerRef.current !== null) {
+        window.clearTimeout(llmProgressFlushTimerRef.current);
+        llmProgressFlushTimerRef.current = null;
+      }
       llmAbortControllerRef.current = null;
       setBusyLabel("");
       setIsLlmGenerating(false);
@@ -1077,8 +1132,15 @@ function App() {
             <div className="panel">
               <div className="panel-header-controls fixed-input-header">
                 <h2>Fixed Text</h2>
-                <button type="button" onClick={() => setIsLlmModalOpen(true)} disabled={isBusy}>
-                  Generate with AI
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLlmDialogTab("setup");
+                    setIsLlmModalOpen(true);
+                  }}
+                  disabled={isBusy}
+                >
+                  Fix with AI
                 </button>
               </div>
               <textarea value={fixedInput} onChange={(event) => setFixedInput(event.target.value)} />
@@ -1454,466 +1516,24 @@ function App() {
         </>
       )}
 
-      {isLlmModalOpen && !isFocusModeActive && (
-        <div className="modal-backdrop" role="presentation" onClick={() => !isBusy && setIsLlmModalOpen(false)}>
-          <section
-            className="modal-panel llm-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="LLM generation settings"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="panel-header">
-              <h2>LLM Fixed Text Settings</h2>
-              <button type="button" onClick={() => setIsLlmModalOpen(false)} disabled={isBusy}>
-                Close
-              </button>
-            </div>
-
-            <div className="llm-grid">
-              <label className="llm-field">
-                <span>Provider</span>
-                <select
-                  value={llmSettings.provider}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      provider: event.target.value === "ollama" ? "ollama" : "google",
-                    }))
-                  }
-                  disabled={isBusy}
-                >
-                  <option value="google">Google AI Studio</option>
-                  <option value="ollama">Ollama</option>
-                </select>
-              </label>
-
-              {llmSettings.provider === "google" ? (
-                <>
-                  <label className="llm-field">
-                    <span>Google API key</span>
-                    <input
-                      type="password"
-                      value={llmSettings.googleApiKey}
-                      onChange={(event) =>
-                        setLlmSettings((previous) => ({
-                          ...previous,
-                          googleApiKey: event.target.value,
-                        }))
-                      }
-                      placeholder="AIza..."
-                      disabled={isBusy}
-                    />
-                  </label>
-                  <label className="llm-field">
-                    <span>Google model</span>
-                    <input
-                      value={llmSettings.googleModel}
-                      onChange={(event) =>
-                        setLlmSettings((previous) => ({
-                          ...previous,
-                          googleModel: event.target.value,
-                        }))
-                      }
-                      disabled={isBusy}
-                    />
-                  </label>
-                  <div className="llm-rate-grid">
-                    <label className="llm-field">
-                      <span>Google RPM</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={llmSettings.googleRateLimits.rpm}
-                        onChange={(event) =>
-                          setLlmSettings((previous) => ({
-                            ...previous,
-                            googleRateLimits: {
-                              ...previous.googleRateLimits,
-                              rpm: Number.isFinite(Number(event.target.value))
-                                ? Math.max(1, Number(event.target.value))
-                                : previous.googleRateLimits.rpm,
-                            },
-                          }))
-                        }
-                        disabled={isBusy}
-                      />
-                    </label>
-                    <label className="llm-field">
-                      <span>Google TPM</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={llmSettings.googleRateLimits.tpm}
-                        onChange={(event) =>
-                          setLlmSettings((previous) => ({
-                            ...previous,
-                            googleRateLimits: {
-                              ...previous.googleRateLimits,
-                              tpm: Number.isFinite(Number(event.target.value))
-                                ? Math.max(1, Number(event.target.value))
-                                : previous.googleRateLimits.tpm,
-                            },
-                          }))
-                        }
-                        disabled={isBusy}
-                      />
-                    </label>
-                    <label className="llm-field">
-                      <span>Google RPD</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={llmSettings.googleRateLimits.rpd}
-                        onChange={(event) =>
-                          setLlmSettings((previous) => ({
-                            ...previous,
-                            googleRateLimits: {
-                              ...previous.googleRateLimits,
-                              rpd: Number.isFinite(Number(event.target.value))
-                                ? Math.max(1, Number(event.target.value))
-                                : previous.googleRateLimits.rpd,
-                            },
-                          }))
-                        }
-                        disabled={isBusy}
-                      />
-                    </label>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <label className="llm-field">
-                    <span>Ollama base URL</span>
-                    <input
-                      value={llmSettings.ollamaBaseUrl}
-                      onChange={(event) =>
-                        setLlmSettings((previous) => ({
-                          ...previous,
-                          ollamaBaseUrl: event.target.value,
-                        }))
-                      }
-                      placeholder="http://localhost:11434"
-                      disabled={isBusy}
-                    />
-                  </label>
-                  <label className="llm-field">
-                    <span>Ollama model</span>
-                    <select
-                      value={llmSettings.ollamaModel}
-                      onChange={(event) =>
-                        setLlmSettings((previous) => ({
-                          ...previous,
-                          ollamaModel: event.target.value,
-                        }))
-                      }
-                      disabled={isBusy}
-                    >
-                      {OLLAMA_MODELS.map((model) => (
-                        <option key={model} value={model}>
-                          {model}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={llmSettings.ollamaDisableThinking}
-                      onChange={(event) =>
-                        setLlmSettings((previous) => ({
-                          ...previous,
-                          ollamaDisableThinking: event.target.checked,
-                        }))
-                      }
-                      disabled={isBusy}
-                    />
-                    Disable thinking (if supported)
-                  </label>
-                  <div className="llm-field llm-inline-actions">
-                    <span>Connection</span>
-                    <div className="llm-inline-controls">
-                      <button type="button" onClick={() => void probeOllama()} disabled={isBusy || isOllamaProbeBusy}>
-                        {isOllamaProbeBusy ? "Probing..." : "Probe Ollama"}
-                      </button>
-                      <span className="busy-text">{ollamaProbeStatus}</span>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              <label className="llm-field llm-field-narrow">
-                <span>Chunk target chars</span>
-                <input
-                  type="number"
-                  min={120}
-                  max={1200}
-                  value={llmSettings.chunkTargetChars}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      chunkTargetChars: Number.isFinite(Number(event.target.value))
-                        ? Math.max(120, Number(event.target.value))
-                        : previous.chunkTargetChars,
-                    }))
-                  }
-                  disabled={isBusy}
-                />
-              </label>
-
-              <label className="llm-field llm-field-narrow">
-                <span>Context chunks/side</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={4}
-                  value={llmSettings.contextWindowChunks}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      contextWindowChunks: Number.isFinite(Number(event.target.value))
-                        ? Math.max(0, Math.min(4, Number(event.target.value)))
-                        : previous.contextWindowChunks,
-                    }))
-                  }
-                  disabled={isBusy}
-                />
-              </label>
-
-              <label className="llm-field llm-field-narrow">
-                <span>Request concurrency</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={8}
-                  value={llmSettings.requestConcurrency}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      requestConcurrency: Number.isFinite(Number(event.target.value))
-                        ? Math.max(1, Math.min(8, Number(event.target.value)))
-                        : previous.requestConcurrency,
-                    }))
-                  }
-                  disabled={isBusy}
-                />
-              </label>
-
-              <label className="llm-field llm-field-narrow">
-                <span>Retries per chunk</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={8}
-                  value={llmSettings.maxChunkRetries}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      maxChunkRetries: Number.isFinite(Number(event.target.value))
-                        ? Math.max(0, Math.min(8, Number(event.target.value)))
-                        : previous.maxChunkRetries,
-                    }))
-                  }
-                  disabled={isBusy}
-                />
-              </label>
-
-              <label className="llm-field">
-                <span>Grammar strictness</span>
-                <select
-                  value={llmSettings.instructions.strictness}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      instructions: {
-                        ...previous.instructions,
-                        strictness:
-                          event.target.value === "low" || event.target.value === "high"
-                            ? event.target.value
-                            : "medium",
-                      },
-                    }))
-                  }
-                  disabled={isBusy}
-                >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </label>
-
-              <div className="llm-options">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={llmSettings.instructions.enableSpelling}
-                    onChange={(event) =>
-                      setLlmSettings((previous) => ({
-                        ...previous,
-                        instructions: {
-                          ...previous.instructions,
-                          enableSpelling: event.target.checked,
-                        },
-                      }))
-                    }
-                    disabled={isBusy}
-                  />
-                  Spelling preference
-                </label>
-                <select
-                  value={llmSettings.instructions.spellingMode}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      instructions: {
-                        ...previous.instructions,
-                        spellingMode: event.target.value === "british" ? "british" : "american",
-                      },
-                    }))
-                  }
-                  disabled={isBusy || !llmSettings.instructions.enableSpelling}
-                >
-                  <option value="american">American</option>
-                  <option value="british">British</option>
-                </select>
-              </div>
-
-              <div className="llm-options">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={llmSettings.instructions.enablePunctuation}
-                    onChange={(event) =>
-                      setLlmSettings((previous) => ({
-                        ...previous,
-                        instructions: {
-                          ...previous.instructions,
-                          enablePunctuation: event.target.checked,
-                        },
-                      }))
-                    }
-                    disabled={isBusy}
-                  />
-                  Punctuation preference
-                </label>
-                <select
-                  value={llmSettings.instructions.punctuationMode}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      instructions: {
-                        ...previous.instructions,
-                        punctuationMode: event.target.value === "ascii" ? "ascii" : "typographical",
-                      },
-                    }))
-                  }
-                  disabled={isBusy || !llmSettings.instructions.enablePunctuation}
-                >
-                  <option value="typographical">Typographical</option>
-                  <option value="ascii">ASCII</option>
-                </select>
-              </div>
-
-              <div className="llm-options">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={llmSettings.instructions.enableUnits}
-                    onChange={(event) =>
-                      setLlmSettings((previous) => ({
-                        ...previous,
-                        instructions: {
-                          ...previous.instructions,
-                          enableUnits: event.target.checked,
-                        },
-                      }))
-                    }
-                    disabled={isBusy}
-                  />
-                  Units preference
-                </label>
-                <select
-                  value={llmSettings.instructions.unitsMode}
-                  onChange={(event) =>
-                    setLlmSettings((previous) => ({
-                      ...previous,
-                      instructions: {
-                        ...previous.instructions,
-                        unitsMode: event.target.value === "imperial" ? "imperial" : "metric",
-                      },
-                    }))
-                  }
-                  disabled={isBusy || !llmSettings.instructions.enableUnits}
-                >
-                  <option value="metric">Metric</option>
-                  <option value="imperial">Imperial</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="llm-actions">
-              <button type="button" onClick={() => void runLlmGeneration()} disabled={isBusy || !canRunLlm}>
-                Generate Fixed Text
-              </button>
-              {isLlmGenerating && (
-                <button type="button" onClick={cancelLlmGeneration}>
-                  Cancel generation
-                </button>
-              )}
-              {!canRunLlm && <span className="error-text">Complete provider credentials to run.</span>}
-            </div>
-
-            <div className="llm-progress">
-              {llmRunState.totalChunks > 0 && (
-                <span>
-                  Processed {llmRunState.completedChunks} / {llmRunState.totalChunks} | Running{" "}
-                  {llmRunState.runningChunks}
-                </span>
-              )}
-              {llmRunState.totalChunks > 0 && llmRunState.completedChunks < llmRunState.totalChunks && (
-                <span>
-                  Estimated time left:{" "}
-                  {llmEtaSeconds === null ? "estimating..." : `~${formatDurationShort(llmEtaSeconds)}`}
-                </span>
-              )}
-              {llmRunState.status && <span>{llmRunState.status}</span>}
-              {llmRunState.warnings.length > 0 && (
-                <ul className="llm-warning-list">
-                  {llmRunState.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              )}
-              {llmRunState.failedChunks.length > 0 && (
-                <div className="llm-failed-chunks">
-                  <h3>Failed/Fallback Chunks</h3>
-                  {llmRunState.failedChunks.map((failed) => (
-                    <details key={`failed-chunk-${failed.chunkIndex}`} className="llm-failed-item">
-                      <summary>
-                        Chunk {failed.chunkIndex}: {failed.reason}
-                      </summary>
-                      <div className="llm-failed-content">
-                        <p>
-                          <strong>Original chunk</strong>
-                        </p>
-                        <pre>{failed.sourceText}</pre>
-                        {failed.lastCandidateText && (
-                          <>
-                            <p>
-                              <strong>Last candidate output</strong>
-                            </p>
-                            <pre>{failed.lastCandidateText}</pre>
-                          </>
-                        )}
-                      </div>
-                    </details>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
+      <LlmGenerationDialog
+        isOpen={isLlmModalOpen && !isFocusModeActive}
+        isBusy={isBusy}
+        isLlmGenerating={isLlmGenerating}
+        canRun={canRunLlm}
+        llmSettings={llmSettings}
+        llmRunState={llmRunState}
+        llmEtaSeconds={llmEtaSeconds}
+        ollamaProbeStatus={ollamaProbeStatus}
+        isOllamaProbeBusy={isOllamaProbeBusy}
+        activeTab={llmDialogTab}
+        onTabChange={setLlmDialogTab}
+        onClose={() => setIsLlmModalOpen(false)}
+        onRun={() => void runLlmGeneration()}
+        onCancel={cancelLlmGeneration}
+        onProbeOllama={() => void probeOllama()}
+        onSettingsChange={setLlmSettings}
+      />
 
       <input ref={importInputRef} type="file" accept=".json,application/json" className="hidden" onChange={importSession} />
     </div>
