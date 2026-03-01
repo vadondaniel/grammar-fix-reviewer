@@ -43,6 +43,8 @@ export function createDefaultLlmSettings(): LlmSettings {
     enableChunkTargetGrouping: true,
     requestConcurrency: 1,
     maxChunkRetries: 3,
+    promptMode: "standard",
+    promptFormat: "plaintext",
     enforceStrictnessChecks: true,
     enforceHtmlChecks: true,
     instructions: {
@@ -103,6 +105,8 @@ export function normalizeLlmSettings(candidate: Partial<LlmSettings> | undefined
       typeof candidate.maxChunkRetries === "number" && Number.isFinite(candidate.maxChunkRetries)
         ? Math.max(0, Math.min(8, Math.floor(candidate.maxChunkRetries)))
         : defaults.maxChunkRetries,
+    promptMode: candidate.promptMode === "minimal" ? "minimal" : "standard",
+    promptFormat: candidate.promptFormat === "json" ? "json" : "plaintext",
     enforceStrictnessChecks:
       typeof candidate.enforceStrictnessChecks === "boolean"
         ? candidate.enforceStrictnessChecks

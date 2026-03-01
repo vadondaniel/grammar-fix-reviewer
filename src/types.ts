@@ -56,6 +56,8 @@ export type SpellingMode = "american" | "british";
 export type PunctuationMode = "typographical" | "ascii";
 export type UnitsMode = "metric" | "imperial";
 export type GrammarStrictness = "low" | "medium" | "high";
+export type PromptMode = "standard" | "minimal";
+export type PromptFormat = "plaintext" | "json";
 
 export interface LlmInstructionFlags {
   enableSpelling: boolean;
@@ -84,6 +86,8 @@ export interface LlmSettings {
   enableChunkTargetGrouping: boolean;
   requestConcurrency: number;
   maxChunkRetries: number;
+  promptMode: PromptMode;
+  promptFormat: PromptFormat;
   enforceStrictnessChecks: boolean;
   enforceHtmlChecks: boolean;
   instructions: LlmInstructionFlags;

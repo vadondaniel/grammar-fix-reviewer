@@ -20,6 +20,8 @@ function createSettings(overrides?: Partial<LlmSettings["googleRateLimits"]>): L
     enableChunkTargetGrouping: true,
     requestConcurrency: 1,
     maxChunkRetries: 2,
+    promptMode: "standard",
+    promptFormat: "plaintext",
     enforceStrictnessChecks: true,
     enforceHtmlChecks: true,
     instructions: {

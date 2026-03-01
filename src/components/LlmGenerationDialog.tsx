@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { OLLAMA_MODELS } from "../lib/llm/providers";
 import type { LlmFailedChunk, LlmSettings } from "../types";
@@ -66,6 +67,12 @@ export function LlmGenerationDialog({
   onSettingsChange,
   onApplyFailedCandidate,
 }: LlmGenerationDialogProps) {
+  const [chunkTargetDraft, setChunkTargetDraft] = useState(() => String(llmSettings.chunkTargetChars));
+
+  useEffect(() => {
+    setChunkTargetDraft(String(llmSettings.chunkTargetChars));
+  }, [llmSettings.chunkTargetChars, isOpen]);
+
   if (!isOpen) {
     return null;
   }
@@ -75,6 +82,20 @@ export function LlmGenerationDialog({
     llmRunState.totalChunks > 0
       ? Math.max(0, Math.min(100, Math.round((llmRunState.completedChunks / llmRunState.totalChunks) * 100)))
       : 0;
+
+  const commitChunkTargetChars = () => {
+    const parsed = Number(chunkTargetDraft.trim());
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setChunkTargetDraft(String(llmSettings.chunkTargetChars));
+      return;
+    }
+    const nextValue = Math.floor(parsed);
+    onSettingsChange((previous) => ({
+      ...previous,
+      chunkTargetChars: nextValue,
+    }));
+    setChunkTargetDraft(String(nextValue));
+  };
 
   return (
     <div className="modal-backdrop ai-fix-backdrop" role="presentation" onClick={() => !isBusy && onClose()}>
@@ -91,8 +112,6 @@ export function LlmGenerationDialog({
             Close
           </button>
         </div>
-
-        <p className="ai-fix-subtitle">Set provider and strictness, then run generation.</p>
 
         <div className="ai-fix-tabs" role="tablist" aria-label="AI fix settings tabs">
           <button
@@ -342,18 +361,16 @@ export function LlmGenerationDialog({
                     <label className="ai-fix-field ai-fix-field-compact">
                       <span>Chunk target chars</span>
                       <input
-                        type="number"
-                        min={120}
-                        max={1200}
-                        value={llmSettings.chunkTargetChars}
-                        onChange={(event) =>
-                          onSettingsChange((previous) => ({
-                            ...previous,
-                            chunkTargetChars: Number.isFinite(Number(event.target.value))
-                              ? Math.max(120, Number(event.target.value))
-                              : previous.chunkTargetChars,
-                          }))
-                        }
+                        type="text"
+                        inputMode="numeric"
+                        value={chunkTargetDraft}
+                        onChange={(event) => setChunkTargetDraft(event.target.value)}
+                        onBlur={commitChunkTargetChars}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            commitChunkTargetChars();
+                          }
+                        }}
                         disabled={isBusy || !llmSettings.enableChunkTargetGrouping}
                       />
                     </label>
@@ -413,6 +430,40 @@ export function LlmGenerationDialog({
                         }
                         disabled={isBusy}
                       />
+                    </label>
+
+                    <label className="ai-fix-field ai-fix-field-compact">
+                      <span>Prompt mode</span>
+                      <select
+                        value={llmSettings.promptMode}
+                        onChange={(event) =>
+                          onSettingsChange((previous) => ({
+                            ...previous,
+                            promptMode: event.target.value === "minimal" ? "minimal" : "standard",
+                          }))
+                        }
+                        disabled={isBusy}
+                      >
+                        <option value="standard">Standard</option>
+                        <option value="minimal">Minimal</option>
+                      </select>
+                    </label>
+
+                    <label className="ai-fix-field ai-fix-field-compact">
+                      <span>Prompt format</span>
+                      <select
+                        value={llmSettings.promptFormat}
+                        onChange={(event) =>
+                          onSettingsChange((previous) => ({
+                            ...previous,
+                            promptFormat: event.target.value === "json" ? "json" : "plaintext",
+                          }))
+                        }
+                        disabled={isBusy}
+                      >
+                        <option value="plaintext">Plain text</option>
+                        <option value="json">JSON</option>
+                      </select>
                     </label>
                   </div>
                   <div className="ai-fix-guard-stack">

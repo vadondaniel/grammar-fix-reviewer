@@ -19,6 +19,8 @@ const baseSettings: LlmSettings = {
   enableChunkTargetGrouping: true,
   requestConcurrency: 1,
   maxChunkRetries: 2,
+  promptMode: "standard",
+  promptFormat: "plaintext",
   enforceStrictnessChecks: true,
   enforceHtmlChecks: true,
   instructions: {
@@ -48,7 +50,27 @@ describe("buildChunkPrompt", () => {
 
     expect(prompt).toContain("Rewrite only MAIN_CHUNK.");
     expect(prompt).toContain("Preserve HTML structure exactly");
-    expect(prompt).toContain("Strictness: MEDIUM.");
+    expect(prompt).toContain("Allowed edits: all low edits plus local readability cleanup");
+    expect(prompt).not.toContain("Strictness:");
+    expect(prompt).not.toContain("Strictness=");
+  });
+
+  it("omits context labels when no context exists", () => {
+    const prompt = buildChunkPrompt({
+      chunk: {
+        index: 0,
+        paragraphStart: 0,
+        paragraphEnd: 0,
+        mainText: "<p>Main</p>",
+        contextBefore: "",
+        contextAfter: "",
+      },
+      settings: baseSettings,
+    });
+
+    expect(prompt).not.toContain("CONTEXT_BEFORE");
+    expect(prompt).not.toContain("CONTEXT_AFTER");
+    expect(prompt).not.toContain("CONTEXT_*");
   });
 
   it("injects optional style instructions only when enabled", () => {
@@ -80,5 +102,27 @@ describe("buildChunkPrompt", () => {
     expect(prompt).toContain("Use British spelling conventions.");
     expect(prompt).toContain("Prefer ASCII punctuation.");
     expect(prompt).toContain("Convert measurements to imperial units");
+  });
+
+  it("supports minimal JSON prompt mode", () => {
+    const prompt = buildChunkPrompt({
+      chunk: {
+        index: 0,
+        paragraphStart: 0,
+        paragraphEnd: 0,
+        mainText: "<p>Main</p>",
+        contextBefore: "",
+        contextAfter: "",
+      },
+      settings: {
+        ...baseSettings,
+        promptMode: "minimal",
+        promptFormat: "json",
+      },
+    });
+
+    expect(prompt).toContain("\"task\": \"grammar_fix\"");
+    expect(prompt).toContain("\"mode\": \"minimal\"");
+    expect(prompt).not.toContain("\"context\":");
   });
 });

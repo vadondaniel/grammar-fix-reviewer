@@ -258,6 +258,8 @@ const DEFAULT_LLM_SETTINGS: LlmSettings = normalizeLlmSettings({
   enableChunkTargetGrouping: true,
   requestConcurrency: 1,
   maxChunkRetries: 3,
+  promptMode: "standard",
+  promptFormat: "plaintext",
   enforceStrictnessChecks: true,
   enforceHtmlChecks: true,
   instructions: {

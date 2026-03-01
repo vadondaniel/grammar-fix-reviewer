@@ -20,6 +20,8 @@ function createSettings(): LlmSettings {
     enableChunkTargetGrouping: true,
     requestConcurrency: 1,
     maxChunkRetries: 2,
+    promptMode: "standard",
+    promptFormat: "plaintext",
     enforceStrictnessChecks: true,
     enforceHtmlChecks: true,
     instructions: {
@@ -292,7 +294,9 @@ describe("generateFixedTextFromLlm", () => {
     );
 
     expect(result.text).toBe(source);
-    expect(prompts[0]).not.toContain("CONTEXT_AFTER:\n[none]");
-    expect(prompts[1]).toContain("CONTEXT_AFTER:\n[none]");
+    expect(prompts[0]).toContain("CONTEXT_AFTER:");
+    expect(prompts[1]).not.toContain("CONTEXT_BEFORE:");
+    expect(prompts[1]).not.toContain("CONTEXT_AFTER:");
+    expect(prompts[1]).not.toContain("CONTEXT_*");
   });
 });
