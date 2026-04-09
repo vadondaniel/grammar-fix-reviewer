@@ -1,8 +1,17 @@
 {
   "name": "apply-grammar-fixes",
+  "description": "Review and selectively merge grammar fixes at token level, with optional AI-assisted draft generation.",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
+  "keywords": [
+    "grammar",
+    "editor",
+    "diff",
+    "review",
+    "react",
+    "vite"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
