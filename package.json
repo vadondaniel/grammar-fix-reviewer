@@ -1,5 +1,5 @@
 {
-  "name": "apply-grammar-fixes",
+  "name": "grammar-fix-reviewer",
   "description": "Review and selectively merge grammar fixes at token level, with optional AI-assisted draft generation.",
   "private": true,
   "version": "0.1.0",

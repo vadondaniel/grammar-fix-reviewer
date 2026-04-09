@@ -1,4 +1,4 @@
-# Apply Grammar Fixes
+# Grammar Fix Reviewer
 
 Browser-based review tool for comparing an original text against a corrected version, inspecting token-level edits, and exporting a selectively merged result.
 

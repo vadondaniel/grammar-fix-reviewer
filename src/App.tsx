@@ -1162,7 +1162,7 @@ function App() {
       {!isFocusModeActive && (
         <>
           <header className="hero">
-            <h1>Grammar Change Reviewer</h1>
+            <h1>Grammar Fix Reviewer</h1>
             <p>Paste original and fixed text, review token-level edits, then export merged output.</p>
           </header>
 
